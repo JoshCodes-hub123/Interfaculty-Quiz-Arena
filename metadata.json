@@ -1,0 +1,6 @@
+{
+  "name": "Interfaculty Quiz Arena",
+  "description": "Integrated organiser control panel, participant arena, and high-contrast projector display for live university interfaculty quiz competitions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

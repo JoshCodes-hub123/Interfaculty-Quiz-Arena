@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Link2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Check, Copy, Link2, Pencil, Plus, Trash2, Trophy } from 'lucide-react';
 import { Button, Modal, Spinner, useToast } from '../../../components';
 import {
   createCompetitionWithFaculties,
@@ -240,8 +240,11 @@ export const CompetitionPage: React.FC = () => {
       )}
 
       {!competition ? (
-        <section className="flex flex-col items-center justify-center rounded-2xl bg-surface px-6 py-20 text-center">
-          <h2 className="text-xl font-semibold text-ink-primary">
+        <section className="arena-card flex flex-col items-center justify-center px-6 py-20 text-center">
+          <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-subtle text-accent-bright">
+            <Trophy className="h-7 w-7" aria-hidden="true" />
+          </div>
+          <h2 className="font-display text-xl font-semibold text-ink-primary">
             No competition yet
           </h2>
           <p className="mt-2 max-w-md text-sm leading-relaxed text-ink-secondary">
@@ -262,12 +265,12 @@ export const CompetitionPage: React.FC = () => {
         </section>
       ) : (
         <div className="space-y-6">
-          {/* Huge Join Code Card */}
-          <section className="rounded-2xl bg-surface px-6 py-10 text-center sm:px-10">
+          {/* Huge Monospace Join Code Card */}
+          <section className="arena-card px-6 py-10 text-center sm:px-10">
             <p className="text-sm font-medium text-ink-secondary">Join code</p>
             <p
               data-testid="competition-join-code"
-              className="mt-3 text-5xl font-bold tracking-[0.2em] text-ink-primary tabular-nums sm:text-6xl select-all"
+              className="mt-3 font-mono text-5xl font-bold tracking-[0.24em] text-white tabular-nums sm:text-6xl select-all"
             >
               {competition.join_code || '—'}
             </p>
@@ -291,7 +294,7 @@ export const CompetitionPage: React.FC = () => {
             </div>
 
             {joinLink && (
-              <div className="mx-auto mt-8 flex max-w-xl flex-col items-center gap-3 rounded-xl bg-canvas px-4 py-3 sm:flex-row sm:justify-between">
+              <div className="mx-auto mt-8 flex max-w-xl flex-col items-center gap-3 rounded-xl border border-border-subtle bg-canvas px-4 py-3 sm:flex-row sm:justify-between">
                 <div className="flex min-w-0 items-center gap-2.5 text-left">
                   <Link2
                     className="h-4 w-4 shrink-0 text-ink-muted"
@@ -323,9 +326,9 @@ export const CompetitionPage: React.FC = () => {
           </section>
 
           {/* Faculties List */}
-          <section className="rounded-2xl bg-surface p-6 sm:p-8">
+          <section className="arena-card p-6 sm:p-8">
             <div className="flex items-center justify-between gap-4">
-              <h2 className="text-base font-semibold text-ink-primary">
+              <h2 className="font-display text-base font-semibold text-ink-primary">
                 Faculties ({faculties.length})
               </h2>
             </div>
@@ -339,7 +342,7 @@ export const CompetitionPage: React.FC = () => {
                 {faculties.map((faculty) => (
                   <li
                     key={faculty.id}
-                    className="rounded-xl bg-canvas px-4 py-3 text-sm font-medium text-ink-primary"
+                    className="rounded-xl border border-border-subtle bg-canvas px-4 py-3 text-sm font-medium text-ink-primary"
                   >
                     {faculty.name}
                   </li>

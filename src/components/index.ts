@@ -4,6 +4,9 @@ export type { ButtonProps, ButtonSize, ButtonVariant } from './Button';
 export { Card } from './Card';
 export type { CardProps } from './Card';
 
+export { CircularTimer } from './CircularTimer';
+export type { CircularTimerProps } from './CircularTimer';
+
 export { CountdownOverlay } from './CountdownOverlay';
 export type { CountdownOverlayProps } from './CountdownOverlay';
 

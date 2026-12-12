@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Copy, Trash2, UserCheck, X } from 'lucide-react';
+import { Check, Copy, Trash2, UserCheck, Users, X } from 'lucide-react';
 import { Button, Modal, Spinner, useToast } from '../../../components';
 import {
   acceptJoinRequest,
@@ -281,14 +281,19 @@ export const ParticipantsPage: React.FC = () => {
     return (
       <div className="space-y-8">
         <div>
-          <h1 className="text-3xl font-bold text-ink-primary">Participants</h1>
+          <h1 className="font-display text-3xl font-bold tracking-tight text-ink-primary">
+            Participants
+          </h1>
           <p className="mt-1.5 text-sm text-ink-secondary">
             Accept contestants as they join your competition.
           </p>
         </div>
 
-        <section className="flex flex-col items-center justify-center rounded-2xl bg-surface px-6 py-20 text-center">
-          <h2 className="text-lg font-semibold text-ink-primary">
+        <section className="arena-card flex flex-col items-center justify-center px-6 py-20 text-center">
+          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-subtle text-accent-light">
+            <Users className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h2 className="font-display text-lg font-semibold text-ink-primary">
             Create a competition first
           </h2>
           <p className="mt-2 max-w-md text-sm text-ink-secondary">
@@ -297,7 +302,7 @@ export const ParticipantsPage: React.FC = () => {
           <div className="mt-7">
             <Link
               to="/admin/competition"
-              className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-white transition-colors hover:bg-accent-hover"
+              className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-white shadow-[0_8px_24px_-6px_rgba(99,102,241,0.55)] transition-all duration-200 hover:bg-accent-hover"
             >
               Go to Competition
             </Link>
@@ -309,34 +314,36 @@ export const ParticipantsPage: React.FC = () => {
 
   return (
     <div className="space-y-10">
-      {/* Top: Title + Big Join Code */}
-      <div className="flex flex-col gap-6 rounded-2xl bg-surface p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
+      {/* Top: Title + Big Monospace Join Code */}
+      <div className="arena-card flex flex-col gap-6 p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
         <div>
-          <h1 className="text-3xl font-bold text-ink-primary">Participants</h1>
+          <h1 className="font-display text-3xl font-bold tracking-tight text-ink-primary">
+            Participants
+          </h1>
           <p className="mt-1.5 text-sm text-ink-secondary">
-            Ask contestants to enter this join code on their laptop.
+            Ask contestants to enter this join code on their phone or laptop.
           </p>
         </div>
 
-        <div className="flex items-center gap-4">
-          <div className="text-left sm:text-right">
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="rounded-xl border border-border-subtle bg-canvas/80 px-5 py-3 text-left sm:text-right">
             <p className="text-xs font-medium text-ink-muted">Join code</p>
             <p
               data-testid="participants-join-code"
-              className="mt-0.5 text-3xl font-bold tracking-[0.18em] text-ink-primary tabular-nums sm:text-4xl select-all"
+              className="mt-0.5 font-mono text-4xl font-bold tracking-[0.2em] text-white tabular-nums sm:text-5xl select-all"
             >
               {competition.join_code || '—'}
             </p>
           </div>
           <Button
             variant="secondary"
-            size="sm"
+            size="md"
             aria-label="Copy join code"
             leftIcon={
               copiedCode ? (
-                <Check className="h-3.5 w-3.5" />
+                <Check className="h-4 w-4 text-emerald-400" />
               ) : (
-                <Copy className="h-3.5 w-3.5" />
+                <Copy className="h-4 w-4" />
               )
             }
             onClick={() => void handleCopyCode()}
@@ -351,7 +358,7 @@ export const ParticipantsPage: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2
             id="waiting-heading"
-            className="text-lg font-semibold text-ink-primary"
+            className="font-display text-lg font-semibold text-ink-primary tabular-nums"
           >
             Waiting to join ({pendingRequests.length})
           </h2>
@@ -373,21 +380,24 @@ export const ParticipantsPage: React.FC = () => {
         {requestError && (
           <div
             role="alert"
-            className="rounded-xl bg-danger-subtle px-4 py-3 text-sm text-red-200"
+            className="rounded-xl border border-red-400/25 bg-danger-subtle px-4 py-3 text-sm text-red-200"
           >
             {requestError}
           </div>
         )}
 
         {pendingRequests.length === 0 ? (
-          <div className="rounded-2xl bg-surface px-6 py-12 text-center">
+          <div className="arena-card flex flex-col items-center justify-center px-6 py-12 text-center">
+            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-surface-elevated text-ink-muted">
+              <UserCheck className="h-5 w-5" aria-hidden="true" />
+            </div>
             <p className="text-sm text-ink-secondary">
               No one is waiting right now. New requests will appear here
               automatically.
             </p>
           </div>
         ) : (
-          <ul className="divide-y divide-border-subtle rounded-2xl bg-surface">
+          <ul className="arena-card divide-y divide-border-subtle overflow-hidden">
             {pendingRequests.map((request) => {
               const facultyName =
                 (request.faculty_id && facultyNameById.get(request.faculty_id)) ||
@@ -398,12 +408,14 @@ export const ParticipantsPage: React.FC = () => {
                 <li
                   key={request.id}
                   data-testid="waiting-request-row"
-                  className="flex flex-col gap-4 px-6 py-5 sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-4 px-6 py-5 transition-colors duration-200 hover:bg-surface-elevated/40 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <p className="text-base text-ink-primary">
                     <span className="font-semibold">{request.name}</span>{' '}
                     <span className="text-ink-secondary">from</span>{' '}
-                    <span className="font-medium">{facultyName}</span>
+                    <span className="font-medium text-ink-primary">
+                      {facultyName}
+                    </span>
                   </p>
 
                   <div className="flex items-center gap-2.5 shrink-0">
@@ -440,13 +452,16 @@ export const ParticipantsPage: React.FC = () => {
       <section aria-labelledby="accepted-heading" className="space-y-4">
         <h2
           id="accepted-heading"
-          className="text-lg font-semibold text-ink-primary"
+          className="font-display text-lg font-semibold text-ink-primary tabular-nums"
         >
           In the competition ({participants.length})
         </h2>
 
         {participants.length === 0 ? (
-          <div className="rounded-2xl bg-surface px-6 py-12 text-center">
+          <div className="arena-card flex flex-col items-center justify-center px-6 py-12 text-center">
+            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-surface-elevated text-ink-muted">
+              <Users className="h-5 w-5" aria-hidden="true" />
+            </div>
             <p className="text-sm text-ink-secondary">
               No participants have been accepted yet.
             </p>
@@ -456,11 +471,17 @@ export const ParticipantsPage: React.FC = () => {
             {participantsByFaculty.map((group) => (
               <div
                 key={group.facultyId}
-                className="rounded-2xl bg-surface p-5 sm:p-6"
+                className="arena-card p-5 sm:p-6"
               >
-                <h3 className="text-sm font-semibold text-ink-secondary">
-                  {group.facultyName}
-                </h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-display text-sm font-semibold text-ink-secondary">
+                    {group.facultyName}
+                  </h3>
+                  <span className="text-xs text-ink-muted tabular-nums">
+                    {group.members.length}{' '}
+                    {group.members.length === 1 ? 'contestant' : 'contestants'}
+                  </span>
+                </div>
 
                 <ul className="mt-3 divide-y divide-border-subtle">
                   {group.members.map((member) => {

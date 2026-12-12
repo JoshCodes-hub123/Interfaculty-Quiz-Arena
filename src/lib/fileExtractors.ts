@@ -111,9 +111,12 @@ export async function extractQuestionsFromFile(
     const XLSX = await import('xlsx');
     const buffer = await file.arrayBuffer();
     const workbook = XLSX.read(buffer, { type: 'array' });
-    const firstSheetName = workbook.SheetNames[0];
-    if (!firstSheetName) return [];
-    const sheet = workbook.Sheets[firstSheetName];
+    const targetSheetName =
+      workbook.SheetNames.find(
+        (name) => name.trim().toLowerCase() === 'questions',
+      ) ?? workbook.SheetNames[0];
+    if (!targetSheetName) return [];
+    const sheet = workbook.Sheets[targetSheetName];
     const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
       header: 1,
       defval: '',

@@ -86,6 +86,7 @@ export interface DraftQuestion {
   seconds: number;
   marksOverridden: boolean;
   secondsOverridden: boolean;
+  adjustmentNote?: string | null;
 }
 
 export interface RoundQuestionItem {

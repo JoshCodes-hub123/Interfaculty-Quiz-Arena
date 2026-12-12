@@ -82,7 +82,9 @@ export const DashboardPage: React.FC = () => {
   return (
     <div className="space-y-10">
       <div>
-        <h1 className="text-3xl font-bold text-ink-primary">Welcome back</h1>
+        <h1 className="font-display text-3xl font-bold text-ink-primary">
+          Welcome back
+        </h1>
         {user?.email && (
           <p className="mt-1.5 text-sm text-ink-muted">{user.email}</p>
         )}
@@ -91,7 +93,7 @@ export const DashboardPage: React.FC = () => {
       {error && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-danger-subtle px-5 py-4 text-sm text-red-200"
+          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-danger/30 bg-danger-subtle px-5 py-4 text-sm text-red-200"
         >
           <span>{error}</span>
           <Button variant="secondary" size="sm" onClick={() => void refresh()}>
@@ -102,23 +104,23 @@ export const DashboardPage: React.FC = () => {
 
       <section
         aria-label="Quiz setup steps"
-        className="rounded-2xl bg-surface p-6 sm:p-8"
+        className="arena-card p-6 sm:p-8"
       >
         <ol className="divide-y divide-border-subtle">
           {steps.map((step) => (
             <li key={step.number}>
               <Link
                 to={step.to}
-                className="group flex items-center justify-between gap-4 py-5 transition-colors first:pt-1 last:pb-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded-lg"
+                className="group flex items-center justify-between gap-4 rounded-xl py-5 transition-colors duration-200 first:pt-1 last:pb-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
               >
                 <div className="flex items-start gap-4 min-w-0">
                   <span
                     aria-hidden="true"
                     className={[
-                      'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold tabular-nums transition-colors',
+                      'mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-semibold tabular-nums transition-colors duration-200',
                       step.done
                         ? 'bg-success-subtle text-emerald-400'
-                        : 'border border-border-strong text-ink-muted group-hover:border-accent/60 group-hover:text-ink-primary',
+                        : 'border border-border-strong bg-canvas text-ink-secondary group-hover:border-accent/60 group-hover:text-ink-primary',
                     ].join(' ')}
                   >
                     {step.done ? (
@@ -128,7 +130,7 @@ export const DashboardPage: React.FC = () => {
                     )}
                   </span>
                   <div className="min-w-0">
-                    <p className="text-base font-semibold text-ink-primary transition-colors group-hover:text-accent">
+                    <p className="font-display text-base font-semibold text-ink-primary transition-colors duration-200 group-hover:text-accent-bright">
                       {step.title}
                     </p>
                     <p className="mt-0.5 text-sm text-ink-secondary">
@@ -138,7 +140,7 @@ export const DashboardPage: React.FC = () => {
                 </div>
 
                 <ChevronRight
-                  className="h-5 w-5 shrink-0 text-ink-muted transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-ink-primary"
+                  className="h-5 w-5 shrink-0 text-ink-muted transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-ink-primary"
                   aria-hidden="true"
                 />
               </Link>
@@ -150,7 +152,7 @@ export const DashboardPage: React.FC = () => {
       <div>
         <Link
           to={nextStep.to}
-          className="inline-flex h-12 items-center justify-center gap-2.5 rounded-xl bg-accent px-7 text-base font-semibold text-white transition-colors hover:bg-accent-hover whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+          className="inline-flex h-12 items-center justify-center gap-2.5 rounded-xl border border-white/10 bg-accent px-7 text-base font-semibold text-white shadow-[0_8px_24px_-8px_rgba(99,102,241,0.65)] transition-all duration-200 hover:bg-accent-hover whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
         >
           <span>{primaryLabel}</span>
           <ArrowRight className="h-4 w-4" aria-hidden="true" />

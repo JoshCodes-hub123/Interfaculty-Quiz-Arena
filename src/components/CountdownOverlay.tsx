@@ -39,6 +39,8 @@ export const CountdownOverlay: React.FC<CountdownOverlayProps> = ({
     }
   }, [countdown, step, onFinished]);
 
+  const isGo = step === 'GO!';
+
   return (
     <AnimatePresence>
       {countdown && step && (
@@ -48,27 +50,46 @@ export const CountdownOverlay: React.FC<CountdownOverlayProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.08 }}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#060910] px-6 text-center"
+          transition={{ duration: 0.14 }}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#070b1a]/95 px-6 text-center backdrop-blur-md"
         >
-          <p className="text-lg font-medium text-ink-secondary sm:text-2xl">
+          {/* Subtle radial glow behind numbers, quick bright flash on GO! */}
+          <motion.div
+            key={isGo ? 'go-flash' : 'num-glow'}
+            aria-hidden="true"
+            initial={{ opacity: isGo ? 0.85 : 0.35, scale: isGo ? 0.6 : 0.9 }}
+            animate={{ opacity: isGo ? 0 : 0.28, scale: isGo ? 1.8 : 1.05 }}
+            transition={{ duration: isGo ? 0.45 : 0.4, ease: [0.16, 1, 0.3, 1] }}
+            className="pointer-events-none absolute h-[28rem] w-[28rem] rounded-full blur-3xl"
+            style={{
+              background: isGo
+                ? 'radial-gradient(circle, rgba(129,140,248,0.85) 0%, rgba(99,102,241,0.3) 45%, transparent 72%)'
+                : 'radial-gradient(circle, rgba(99,102,241,0.45) 0%, transparent 70%)',
+            }}
+          />
+
+          <p className="relative z-10 font-display text-lg font-semibold tracking-wide text-ink-secondary sm:text-2xl">
             Question {countdown.question_number}
           </p>
 
-          <div className="mt-6 flex h-56 items-center justify-center sm:h-72">
+          <div className="relative z-10 mt-6 flex h-56 items-center justify-center sm:h-72">
             <AnimatePresence mode="wait">
               <motion.span
                 key={step}
                 data-testid="countdown-overlay-number"
-                initial={{ opacity: 0, scale: 0.65 }}
+                initial={{ opacity: 0, scale: 0.45 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 1.25 }}
-                transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                exit={{ opacity: 0, scale: 1.3 }}
+                transition={
+                  isGo
+                    ? { duration: 0.22, ease: [0.16, 1, 0.3, 1] }
+                    : { type: 'spring', stiffness: 420, damping: 18 }
+                }
                 className={[
-                  'font-bold tracking-tight tabular-nums select-none leading-none',
-                  step === 'GO!'
-                    ? 'text-[clamp(6rem,18vw,13rem)] text-emerald-400'
-                    : 'text-[clamp(7rem,22vw,16rem)] text-white',
+                  'font-display font-extrabold tracking-tight tabular-nums select-none leading-none',
+                  isGo
+                    ? 'text-[clamp(6.5rem,20vw,14rem)] text-accent-bright drop-shadow-[0_0_48px_rgba(99,102,241,0.75)]'
+                    : 'text-[clamp(7.5rem,24vw,17rem)] text-white drop-shadow-[0_12px_36px_rgba(0,0,0,0.6)]',
                 ].join(' ')}
               >
                 {step}

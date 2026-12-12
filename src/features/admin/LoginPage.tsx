@@ -69,14 +69,14 @@ export const LoginPage: React.FC = () => {
   }
 
   return (
-    <main className="flex min-h-screen flex-col justify-between bg-canvas px-6 py-8 sm:px-10">
+    <main className="flex min-h-screen flex-col justify-between px-6 py-8 sm:px-10">
       <header className="flex items-center justify-between">
-        <span className="text-base font-semibold tracking-tight text-ink-primary whitespace-nowrap">
+        <span className="font-display text-base font-bold tracking-tight text-ink-primary whitespace-nowrap">
           Interfaculty Quiz Arena
         </span>
         <Link
           to="/play"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-secondary transition-colors hover:text-ink-primary whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-secondary transition-colors duration-200 hover:text-ink-primary whitespace-nowrap"
         >
           <span>Participant Screen</span>
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -85,7 +85,7 @@ export const LoginPage: React.FC = () => {
 
       <section className="mx-auto my-auto w-full max-w-sm py-12">
         <div className="text-center">
-          <h1 className="text-2xl font-bold text-ink-primary">
+          <h1 className="font-display text-3xl font-bold text-ink-primary">
             Organiser Sign In
           </h1>
           <p className="mt-2 text-sm text-ink-secondary">
@@ -96,7 +96,7 @@ export const LoginPage: React.FC = () => {
         {activeError && (
           <div
             role="alert"
-            className="mt-6 flex items-start gap-3 rounded-xl bg-danger-subtle px-4 py-3 text-sm text-red-200"
+            className="mt-6 flex items-start gap-3 rounded-xl border border-danger/30 bg-danger-subtle px-4 py-3 text-sm text-red-200"
           >
             <AlertCircle
               className="mt-0.5 h-4 w-4 shrink-0 text-red-400"
@@ -109,7 +109,7 @@ export const LoginPage: React.FC = () => {
         <form
           onSubmit={handleSubmit}
           noValidate
-          className="mt-6 space-y-5 rounded-2xl bg-surface p-6 sm:p-7"
+          className="arena-card mt-6 space-y-5 p-6 sm:p-8"
         >
           <div>
             <label
@@ -135,7 +135,7 @@ export const LoginPage: React.FC = () => {
               placeholder="organiser@university.edu"
               className={[
                 'mt-2 block h-11 w-full rounded-xl border bg-canvas px-3.5 text-sm text-ink-primary placeholder:text-ink-muted',
-                'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
+                'transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
                 emailError
                   ? 'border-danger'
                   : 'border-border-subtle focus:border-accent',
@@ -177,7 +177,7 @@ export const LoginPage: React.FC = () => {
               placeholder="Enter your password"
               className={[
                 'mt-2 block h-11 w-full rounded-xl border bg-canvas px-3.5 text-sm text-ink-primary placeholder:text-ink-muted',
-                'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
+                'transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
                 passwordError
                   ? 'border-danger'
                   : 'border-border-subtle focus:border-accent',

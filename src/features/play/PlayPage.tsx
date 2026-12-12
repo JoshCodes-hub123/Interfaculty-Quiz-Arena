@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Monitor, RefreshCw } from 'lucide-react';
+import { Check, Clock, Monitor, RefreshCw, Trophy, WifiOff } from 'lucide-react';
 import { Button, CountdownOverlay, Spinner } from '../../components';
 import {
   parseCountdownBroadcast,
@@ -58,10 +58,6 @@ export const PlayPage: React.FC = () => {
   const [compState, setCompState] = useState<CompetitionStateRow | null>(null);
   const [resolvedCompId, setResolvedCompId] = useState<string | null>(null);
   const [consecutivePollFailures, setConsecutivePollFailures] = useState(0);
-  const [lastPollTime, setLastPollTime] = useState<string | null>(null);
-  const [lastPollPhase, setLastPollPhase] = useState<string>('—');
-  const [lastPollQuestionInfo, setLastPollQuestionInfo] = useState<string>('none');
-  const [lastPollError, setLastPollError] = useState<string | null>(null);
   const [isReady, setIsReady] = useState(false);
   const [countdownOverlay, setCountdownOverlay] =
     useState<CountdownBroadcastPayload | null>(null);
@@ -210,16 +206,6 @@ export const PlayPage: React.FC = () => {
     let active = true;
     let pollInFlight = false;
 
-    const formatNow = () => {
-      const d = new Date();
-      return d.toLocaleTimeString([], {
-        hour12: false,
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      });
-    };
-
     const isBenignNoQuestionError = (message: string): boolean => {
       const lower = message.toLowerCase();
       return (
@@ -238,19 +224,16 @@ export const PlayPage: React.FC = () => {
 
       let stateSucceeded = false;
       let liveQuestionSucceeded = false;
-      let pollErrorMessage: string | null = null;
 
       try {
         // 1. Read participant's own competition_state row
         let nextState: CompetitionStateRow | null = null;
         let stateHasRow = false;
-        let rawStatePhase: string | null = null;
 
         try {
           const fetched = await fetchOwnCompetitionState(compId);
           nextState = fetched.state;
           stateHasRow = fetched.hasRow;
-          rawStatePhase = fetched.rawPhase;
           stateSucceeded = true;
 
           if (active) {
@@ -259,20 +242,12 @@ export const PlayPage: React.FC = () => {
             }
             currentPhaseRef.current = nextState.phase;
             setCompState(nextState);
-            setLastPollPhase(
-              fetched.hasRow
-                ? rawStatePhase && rawStatePhase !== nextState.phase
-                  ? `${nextState.phase} (${rawStatePhase})`
-                  : nextState.phase
-                : `${nextState.phase} (no row)`,
-            );
             if (nextState.phase === 'question_open') {
               setCountdownOverlay(null);
             }
           }
-        } catch (err) {
-          pollErrorMessage =
-            err instanceof Error ? err.message : 'Could not read competition_state';
+        } catch {
+          // Handled via consecutive poll failure tracking below
         }
 
         // 2. Fetch live question via RPC whenever a question is open/closed/revealed,
@@ -324,7 +299,6 @@ export const PlayPage: React.FC = () => {
               }
 
               setLiveQuestion(q);
-              setLastPollQuestionInfo(`Q${q.question_number}`);
               if (q.my_answer) {
                 setLockedAnswer(q.my_answer);
                 setSelectedOption(q.my_answer);
@@ -360,15 +334,11 @@ export const PlayPage: React.FC = () => {
                 nextState = syntheticState;
                 currentPhaseRef.current = promotedPhase;
                 setCompState(syntheticState);
-                setLastPollPhase(`${promotedPhase} (from rpc)`);
                 if (promotedPhase === 'question_open') {
                   setCountdownOverlay(null);
                 }
               }
             } else if (active) {
-              setLastPollQuestionInfo(
-                qRes.rawKeys ? `unparsed(${qRes.rawKeys})` : 'none',
-              );
               if (
                 nextState &&
                 (nextState.phase === 'waiting' || nextState.phase === 'not_started')
@@ -385,12 +355,7 @@ export const PlayPage: React.FC = () => {
               (nextState.phase === 'waiting' || nextState.phase === 'not_started');
 
             if (!expectedWaitingState || !isBenignNoQuestionError(msg)) {
-              pollErrorMessage = pollErrorMessage
-                ? `${pollErrorMessage}; ${msg}`
-                : msg;
-            }
-            if (active) {
-              setLastPollQuestionInfo('none');
+              console.error('[QuizArena] Live question poll error:', msg);
             }
           } finally {
             if (active) {
@@ -411,9 +376,7 @@ export const PlayPage: React.FC = () => {
                 setMyResult(res);
               }
             } catch (err) {
-              const msg =
-                err instanceof Error ? err.message : 'get_my_result failed';
-              pollErrorMessage = pollErrorMessage ? `${pollErrorMessage}; ${msg}` : msg;
+              console.error('[QuizArena] Result fetch error:', err);
             } finally {
               if (active) {
                 setLoadingResult(false);
@@ -437,19 +400,15 @@ export const PlayPage: React.FC = () => {
             // Keep state polling independent of status check errors
           }
         }
-      } catch (outerErr) {
-        pollErrorMessage =
-          outerErr instanceof Error ? outerErr.message : 'Unexpected poll error';
+      } catch {
+        // Keep poll loop running even on unexpected failures
       } finally {
         pollInFlight = false;
         if (active) {
-          setLastPollTime(formatNow());
           if (stateSucceeded || liveQuestionSucceeded) {
             setConsecutivePollFailures(0);
-            setLastPollError(pollErrorMessage);
           } else {
             setConsecutivePollFailures((prev) => prev + 1);
-            setLastPollError(pollErrorMessage || 'Poll failed');
           }
         }
       }
@@ -667,20 +626,25 @@ export const PlayPage: React.FC = () => {
 
     if (bootError && joinStatus.status === 'none') {
       return (
-        <section className="w-full max-w-md rounded-2xl bg-surface p-8 text-center">
-          <h1 className="text-xl font-bold text-ink-primary">
+        <section className="arena-card w-full max-w-md p-8 text-center">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-danger-subtle text-red-300">
+            <WifiOff className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h1 className="font-display text-xl font-bold text-ink-primary">
             Could not connect
           </h1>
           <p className="mt-2 text-sm text-ink-secondary">{bootError}</p>
           <div className="mt-6">
             <Button
               variant="primary"
-              size="md"
+              size="lg"
+              fullWidth
               leftIcon={<RefreshCw className="h-4 w-4" />}
               onClick={() => {
                 setBooting(true);
                 void loadJoinStatus();
               }}
+              className="min-h-[56px]"
             >
               Try again
             </Button>
@@ -701,18 +665,30 @@ export const PlayPage: React.FC = () => {
       );
     }
 
-    // 2. Waiting to be accepted
+    // 2. Waiting to be accepted — soft waiting animation
     if (joinStatus.status === 'pending') {
       return (
         <section
           data-testid="waiting-approval-screen"
-          className="w-full max-w-md space-y-6 rounded-2xl bg-surface p-8 text-center sm:p-10"
+          className="arena-card w-full max-w-md space-y-6 p-7 text-center sm:p-10"
         >
-          <div className="flex justify-center">
-            <Spinner size="lg" />
+          <div className="relative mx-auto flex h-20 w-20 items-center justify-center">
+            <span
+              aria-hidden="true"
+              className="animate-soft-ring absolute inset-0 rounded-full border border-accent/45"
+            />
+            <span
+              aria-hidden="true"
+              className="animate-soft-ring absolute inset-2 rounded-full border border-accent/30"
+              style={{ animationDelay: '0.6s' }}
+            />
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-accent-subtle text-accent-light">
+              <Clock className="h-7 w-7" aria-hidden="true" />
+            </div>
           </div>
+
           <div className="space-y-2">
-            <h1 className="text-2xl font-bold text-ink-primary">
+            <h1 className="font-display text-2xl font-bold tracking-tight text-white">
               Waiting to be accepted
             </h1>
             <p className="text-sm leading-relaxed text-ink-secondary">
@@ -720,10 +696,11 @@ export const PlayPage: React.FC = () => {
               shortly. Keep this page open.
             </p>
           </div>
+
           {(joinStatus.name || joinStatus.faculty_name || joinStatus.competition_name) && (
-            <div className="rounded-xl bg-canvas px-4 py-3.5 text-sm">
+            <div className="rounded-xl border border-border-subtle bg-canvas/75 px-4 py-3.5 text-sm">
               {joinStatus.competition_name && (
-                <p className="font-semibold text-ink-primary">
+                <p className="font-display font-semibold text-white">
                   {joinStatus.competition_name}
                 </p>
               )}
@@ -757,10 +734,10 @@ export const PlayPage: React.FC = () => {
       return (
         <section
           data-testid="rejected-screen"
-          className="w-full max-w-md space-y-6 rounded-2xl bg-surface p-8 text-center sm:p-10"
+          className="arena-card w-full max-w-md space-y-6 p-7 text-center sm:p-10"
         >
           <div className="space-y-2">
-            <h1 className="text-2xl font-bold text-ink-primary">
+            <h1 className="font-display text-2xl font-bold tracking-tight text-white">
               {removed
                 ? 'The organiser removed you'
                 : 'Your request was not accepted'}
@@ -779,6 +756,7 @@ export const PlayPage: React.FC = () => {
               fullWidth
               loading={restarting}
               onClick={() => void handleStartAgain()}
+              className="min-h-[56px]"
             >
               {restarting ? 'Starting again...' : 'Start again'}
             </Button>
@@ -793,16 +771,40 @@ export const PlayPage: React.FC = () => {
       return (
         <section
           data-testid="waiting-room-screen"
-          className="w-full max-w-lg space-y-6 rounded-2xl bg-surface p-8 text-center sm:p-10"
+          className="arena-card w-full max-w-lg space-y-6 p-7 text-center sm:p-10"
         >
+          <div className="relative mx-auto flex h-20 w-20 items-center justify-center">
+            <span
+              aria-hidden="true"
+              className={[
+                'animate-soft-ring absolute inset-0 rounded-full border',
+                isReady ? 'border-emerald-400/50' : 'border-accent/45',
+              ].join(' ')}
+            />
+            <div
+              className={[
+                'flex h-14 w-14 items-center justify-center rounded-full transition-colors duration-200',
+                isReady
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : 'bg-accent-subtle text-accent-light',
+              ].join(' ')}
+            >
+              {isReady ? (
+                <Check className="h-7 w-7" aria-hidden="true" />
+              ) : (
+                <Clock className="h-7 w-7" aria-hidden="true" />
+              )}
+            </div>
+          </div>
+
           {joinStatus.competition_name && (
-            <p className="text-sm font-medium text-ink-secondary">
+            <p className="text-sm font-medium text-accent-light">
               {joinStatus.competition_name}
             </p>
           )}
 
           <div className="space-y-2">
-            <h1 className="text-2xl font-bold text-white sm:text-3xl">
+            <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
               {isReady
                 ? 'You are ready'
                 : 'You are in. Waiting for the quiz to start'}
@@ -813,23 +815,26 @@ export const PlayPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="space-y-2 pt-2">
+          <div className="space-y-2.5 pt-2">
             <button
               type="button"
               data-testid="ready-toggle-btn"
               aria-pressed={isReady}
               onClick={handleToggleReady}
               className={[
-                'flex h-14 w-full items-center justify-center rounded-xl px-6 text-lg font-semibold transition-colors cursor-pointer',
+                'flex min-h-[60px] w-full items-center justify-center gap-2.5 rounded-2xl px-6 text-lg font-semibold transition-all duration-200 cursor-pointer',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60',
                 isReady
-                  ? 'border border-emerald-400/60 bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/25'
-                  : 'bg-accent text-white hover:bg-accent-hover',
+                  ? 'border border-emerald-400/70 bg-emerald-500 text-slate-950 shadow-[0_12px_28px_-8px_rgba(16,185,129,0.55)] hover:bg-emerald-400'
+                  : 'bg-accent text-white shadow-[0_12px_28px_-8px_rgba(99,102,241,0.55)] hover:bg-accent-hover',
               ].join(' ')}
             >
-              {isReady
-                ? 'Ready ✓ Waiting for the quiz to start'
-                : "I'm ready"}
+              {isReady && <Check className="h-5 w-5 shrink-0" aria-hidden="true" />}
+              <span>
+                {isReady
+                  ? 'Ready — waiting for the quiz to start'
+                  : "I'm ready"}
+              </span>
             </button>
             {isReady && (
               <p className="text-xs text-ink-muted">
@@ -838,12 +843,12 @@ export const PlayPage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center justify-center gap-2.5 pt-2 text-sm">
+          <div className="flex items-center justify-center gap-2 pt-1 text-sm">
             <span
               data-testid="connection-dot"
               aria-hidden="true"
               className={[
-                'h-3 w-3 rounded-full',
+                'h-2.5 w-2.5 rounded-full',
                 connected ? 'bg-emerald-400' : 'bg-red-500',
               ].join(' ')}
             />
@@ -867,8 +872,8 @@ export const PlayPage: React.FC = () => {
 
       if (!liveQuestion) {
         return (
-          <section className="w-full max-w-lg rounded-2xl bg-surface p-10 text-center">
-            <h1 className="text-2xl font-bold text-ink-primary">
+          <section className="arena-card w-full max-w-lg p-10 text-center">
+            <h1 className="font-display text-2xl font-bold text-ink-primary">
               {currentPhase === 'question_closed'
                 ? "TIME'S UP"
                 : 'Look at the big screen'}
@@ -918,8 +923,8 @@ export const PlayPage: React.FC = () => {
       }
 
       return (
-        <section className="w-full max-w-lg rounded-2xl bg-surface p-10 text-center">
-          <h1 className="text-2xl font-bold text-ink-primary">
+        <section className="arena-card w-full max-w-lg p-10 text-center">
+          <h1 className="font-display text-2xl font-bold text-ink-primary">
             Look at the big screen
           </h1>
         </section>
@@ -931,14 +936,17 @@ export const PlayPage: React.FC = () => {
       return (
         <section
           data-testid="participant-finished-screen"
-          className="w-full max-w-lg space-y-4 rounded-2xl bg-surface p-10 text-center sm:p-12"
+          className="arena-card w-full max-w-lg space-y-5 p-8 text-center sm:p-12"
         >
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-accent-subtle text-accent-light">
+            <Trophy className="h-8 w-8" aria-hidden="true" />
+          </div>
           {joinStatus.competition_name && (
-            <p className="text-sm font-medium text-ink-secondary">
+            <p className="text-sm font-medium text-accent-light">
               {joinStatus.competition_name}
             </p>
           )}
-          <h1 className="text-2xl font-bold text-white sm:text-3xl">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
             The quiz has ended. Thank you for taking part.
           </h1>
           <p className="text-sm text-ink-secondary">
@@ -953,12 +961,12 @@ export const PlayPage: React.FC = () => {
     return (
       <section
         data-testid="look-at-screen-view"
-        className="w-full max-w-lg space-y-4 rounded-2xl bg-surface p-10 text-center sm:p-12"
+        className="arena-card w-full max-w-lg space-y-5 p-8 text-center sm:p-12"
       >
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-canvas text-ink-secondary">
-          <Monitor className="h-7 w-7" aria-hidden="true" />
+        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-accent-subtle text-accent-light">
+          <Monitor className="h-8 w-8" aria-hidden="true" />
         </div>
-        <h1 className="text-2xl font-bold text-white sm:text-3xl">
+        <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
           Look at the big screen
         </h1>
         {joinStatus.competition_name && (
@@ -971,14 +979,14 @@ export const PlayPage: React.FC = () => {
   };
 
   return (
-    <main className="flex min-h-screen flex-col bg-canvas text-ink-primary">
-      <header className="flex h-16 items-center justify-between gap-6 px-6 sm:px-10">
-        <span className="text-base font-semibold tracking-tight text-ink-primary whitespace-nowrap shrink-0">
+    <main className="flex min-h-screen flex-col text-ink-primary">
+      <header className="flex h-16 items-center justify-between gap-4 border-b border-border-subtle/70 px-5 sm:px-8">
+        <span className="truncate font-display text-base font-semibold tracking-tight text-white">
           {joinStatus.competition_name || 'Interfaculty Quiz Arena'}
         </span>
 
         {joinStatus.status === 'accepted' && joinStatus.name && (
-          <div className="flex items-center gap-2.5 text-sm text-ink-secondary truncate">
+          <div className="flex items-center gap-2 text-sm text-ink-secondary truncate shrink-0 max-w-[45%]">
             <span
               aria-hidden="true"
               className={[
@@ -993,25 +1001,9 @@ export const PlayPage: React.FC = () => {
         )}
       </header>
 
-      <div className="flex flex-1 items-center justify-center px-5 py-8 sm:px-8">
+      <div className="flex flex-1 items-center justify-center px-4 py-6 sm:px-8 sm:py-10">
         {renderContent()}
       </div>
-
-      {joinStatus.status === 'accepted' && (
-        <footer
-          data-testid="participant-poll-debug"
-          className="px-4 py-2 text-center text-[11px] text-ink-muted/80 tabular-nums"
-        >
-          <span>Last poll: {lastPollTime ?? '—'}</span>
-          <span> · Phase: {lastPollPhase}</span>
-          <span> · Q: {lastPollQuestionInfo}</span>
-          {lastPollError ? (
-            <span> · Error: {lastPollError}</span>
-          ) : (
-            <span> · Error: none</span>
-          )}
-        </footer>
-      )}
 
       <CountdownOverlay
         countdown={currentPhase === 'question_open' ? null : countdownOverlay}

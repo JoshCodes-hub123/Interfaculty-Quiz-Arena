@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check } from 'lucide-react';
 import { Button, Modal } from '../../../components';
+import { OPTION_THEMES } from '../../../lib/optionColors';
 import { OPTION_LETTERS, type OptionLetter } from '../../../lib/types';
 
 export interface QuestionFormValues {
@@ -123,7 +124,6 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
   return (
     <Modal open={open} onClose={saving ? () => {} : onClose} title={title} size="lg">
       <form onSubmit={handleSubmit} className="space-y-5">
-
         <div>
           <label
             htmlFor="modal-question-prompt"
@@ -137,7 +137,7 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             placeholder="Write the question here"
-            className="mt-2 block w-full rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm text-ink-primary placeholder:text-ink-muted focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+            className="mt-2 block w-full rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm text-ink-primary placeholder:text-ink-muted transition-colors duration-200 focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
           />
         </div>
 
@@ -147,6 +147,7 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
           </p>
           {OPTION_LETTERS.map((letter) => {
             const isCorrect = correctOption === letter;
+            const theme = OPTION_THEMES[letter];
             return (
               <div key={letter} className="flex items-center gap-2.5">
                 <button
@@ -155,14 +156,14 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
                   aria-pressed={isCorrect}
                   aria-label={`Mark option ${letter} as correct`}
                   className={[
-                    'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-semibold transition-colors cursor-pointer',
+                    'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold transition-all duration-200 cursor-pointer',
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
                     isCorrect
-                      ? 'bg-accent text-white'
-                      : 'bg-canvas text-ink-secondary hover:bg-surface-elevated hover:text-ink-primary border border-border-subtle',
+                      ? 'bg-emerald-500 text-slate-950'
+                      : `${theme.badgeBg} ${theme.badgeText} opacity-90 hover:opacity-100`,
                   ].join(' ')}
                 >
-                  {isCorrect ? <Check className="h-4 w-4" /> : letter}
+                  {isCorrect ? <Check className="h-4 w-4 stroke-[2.5]" /> : letter}
                 </button>
                 <input
                   type="text"
@@ -173,9 +174,9 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
                   }
                   placeholder={`Option ${letter}`}
                   className={[
-                    'block h-10 w-full rounded-xl border bg-canvas px-3.5 text-sm text-ink-primary placeholder:text-ink-muted',
+                    'block h-10 w-full rounded-xl border bg-canvas px-3.5 text-sm text-ink-primary placeholder:text-ink-muted transition-colors duration-200',
                     'focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
-                    isCorrect ? 'border-accent/60' : 'border-border-subtle',
+                    isCorrect ? 'border-emerald-400/70' : theme.tileBorder,
                   ].join(' ')}
                 />
               </div>
@@ -223,11 +224,7 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
 
         <div className="space-y-2 pt-2">
           <div className="flex items-center justify-end gap-3">
-            <Button
-              variant="ghost"
-              onClick={onClose}
-              disabled={saving}
-            >
+            <Button variant="ghost" onClick={onClose} disabled={saving}>
               Cancel
             </Button>
             <Button type="submit" variant="primary" loading={saving}>
@@ -239,7 +236,7 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
             <p
               role="alert"
               data-testid="modal-question-error"
-              className="text-right text-xs leading-relaxed text-red-300"
+              className="text-right text-xs leading-relaxed text-ink-muted"
             >
               {error}
             </p>

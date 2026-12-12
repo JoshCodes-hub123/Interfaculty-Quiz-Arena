@@ -231,3 +231,54 @@ export async function saveQuestionsTransaction(
 
   return insertedIds.length;
 }
+
+export interface BatchSaveOptions {
+  batchSize?: number;
+  onProgress?: (savedCount: number, totalCount: number) => void;
+  logger?: (message: string, err: unknown) => void;
+}
+
+export interface BatchSaveResult {
+  savedCount: number;
+  savedTempIds: string[];
+}
+
+export async function saveQuestionsInBatches(
+  repo: QuestionSaveRepository,
+  competitionId: string | null | undefined,
+  drafts: DraftQuestion[],
+  options: BatchSaveOptions = {},
+): Promise<BatchSaveResult> {
+  const compId = typeof competitionId === 'string' ? competitionId.trim() : '';
+  if (!compId) {
+    throw new Error('Create a competition first');
+  }
+  if (drafts.length === 0) {
+    return { savedCount: 0, savedTempIds: [] };
+  }
+
+  const batchSize = Math.max(1, Math.floor(options.batchSize ?? 50));
+  const total = drafts.length;
+  const savedTempIds: string[] = [];
+  let savedCount = 0;
+
+  options.onProgress?.(0, total);
+
+  for (let start = 0; start < total; start += batchSize) {
+    const chunk = drafts.slice(start, start + batchSize);
+    const inserted = await saveQuestionsTransaction(
+      repo,
+      compId,
+      chunk,
+      options.logger,
+    );
+    savedCount += inserted;
+    for (const item of chunk) {
+      savedTempIds.push(item.tempId);
+    }
+    options.onProgress?.(savedCount, total);
+  }
+
+  return { savedCount, savedTempIds };
+}
+

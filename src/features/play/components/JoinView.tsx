@@ -92,11 +92,13 @@ export const JoinView: React.FC<JoinViewProps> = ({ initialCode, onJoined }) => 
   };
 
   return (
-    <section className="w-full max-w-md space-y-6 rounded-2xl bg-surface p-7 sm:p-9">
+    <section className="arena-card w-full max-w-md space-y-6 p-6 sm:p-9">
       <div className="text-center">
-        <h1 className="text-2xl font-bold text-ink-primary">Join the quiz</h1>
-        <p className="mt-1.5 text-sm text-ink-secondary">
-          Enter the join code shown by the organiser.
+        <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+          Join the quiz
+        </h1>
+        <p className="mt-2 text-sm text-ink-secondary">
+          Enter the code shown on the big screen.
         </p>
       </div>
 
@@ -124,7 +126,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ initialCode, onJoined }) => 
               }
             }}
             placeholder="ENTER CODE"
-            className="mt-2 block h-14 w-full rounded-xl border border-border-strong bg-canvas px-4 text-center text-2xl font-bold tracking-[0.22em] text-ink-primary uppercase placeholder:text-base placeholder:font-normal placeholder:tracking-normal placeholder:text-ink-muted focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+            className="mt-2 block min-h-[60px] w-full rounded-xl border border-border-strong bg-canvas/90 px-4 text-center font-mono text-3xl font-bold tracking-[0.24em] text-white uppercase placeholder:font-sans placeholder:text-base placeholder:font-normal placeholder:tracking-normal placeholder:text-ink-muted transition-colors duration-200 focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           />
         </div>
 
@@ -136,14 +138,17 @@ export const JoinView: React.FC<JoinViewProps> = ({ initialCode, onJoined }) => 
             fullWidth
             loading={lookingUp}
             disabled={!code.trim() || lookingUp}
-            className="h-12 text-base"
+            className="min-h-[56px] text-base font-semibold"
           >
             {lookingUp ? 'Checking code...' : 'Continue'}
           </Button>
         )}
 
         {lookupError && (
-          <p role="alert" className="text-center text-sm text-red-300">
+          <p
+            role="alert"
+            className="rounded-xl border border-red-400/25 bg-danger-subtle px-4 py-3 text-center text-sm text-red-200"
+          >
             {lookupError}
           </p>
         )}
@@ -154,9 +159,9 @@ export const JoinView: React.FC<JoinViewProps> = ({ initialCode, onJoined }) => 
           onSubmit={handleJoinSubmit}
           className="space-y-5 border-t border-border-subtle pt-6"
         >
-          <div className="rounded-xl bg-canvas px-4 py-3.5 text-center">
-            <p className="text-xs font-medium text-ink-muted">Competition</p>
-            <p className="mt-1 text-lg font-semibold text-ink-primary">
+          <div className="rounded-xl border border-accent/25 bg-accent-subtle px-4 py-3.5 text-center">
+            <p className="text-xs font-medium text-accent-light">Competition</p>
+            <p className="mt-1 font-display text-lg font-semibold text-white">
               {joinInfo.competition_name}
             </p>
           </div>
@@ -179,7 +184,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ initialCode, onJoined }) => 
                 if (joinError) setJoinError(null);
               }}
               placeholder="Enter your full name"
-              className="mt-2 block h-12 w-full rounded-xl border border-border-subtle bg-canvas px-4 text-base text-ink-primary placeholder:text-ink-muted focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+              className="mt-2 block min-h-[56px] w-full rounded-xl border border-border-subtle bg-canvas/90 px-4 text-base text-ink-primary placeholder:text-ink-muted transition-colors duration-200 focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
             />
           </div>
 
@@ -198,7 +203,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ initialCode, onJoined }) => 
                 setFacultyId(e.target.value);
                 if (joinError) setJoinError(null);
               }}
-              className="mt-2 block h-12 w-full rounded-xl border border-border-subtle bg-canvas px-4 text-base text-ink-primary focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+              className="mt-2 block min-h-[56px] w-full rounded-xl border border-border-subtle bg-canvas/90 px-4 text-base text-ink-primary transition-colors duration-200 focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
             >
               <option value="">Choose your faculty</option>
               {joinInfo.faculties.map((f) => (
@@ -209,7 +214,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ initialCode, onJoined }) => 
             </select>
           </div>
 
-          <div className="space-y-2 pt-1">
+          <div className="space-y-3 pt-1">
             <Button
               type="submit"
               variant="primary"
@@ -217,13 +222,16 @@ export const JoinView: React.FC<JoinViewProps> = ({ initialCode, onJoined }) => 
               fullWidth
               loading={joining}
               disabled={joining || !name.trim() || !facultyId}
-              className="h-12 text-base"
+              className="min-h-[56px] text-base font-semibold"
             >
               {joining ? 'Sending request...' : 'Join'}
             </Button>
 
             {joinError && (
-              <p role="alert" className="text-center text-sm text-red-300">
+              <p
+                role="alert"
+                className="rounded-xl border border-red-400/25 bg-danger-subtle px-4 py-3 text-center text-sm text-red-200"
+              >
                 {joinError}
               </p>
             )}

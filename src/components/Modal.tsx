@@ -1,4 +1,5 @@
 import React, { useEffect, useId } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { X } from 'lucide-react';
 
 export interface ModalProps {
@@ -48,63 +49,75 @@ export const Modal: React.FC<ModalProps> = ({
     };
   }, [open, onClose]);
 
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      aria-describedby={description ? descriptionId : undefined}
-    >
-      <div
-        className="fixed inset-0 bg-black/70 backdrop-blur-[2px]"
-        aria-hidden="true"
-        onClick={onClose}
-      />
-
-      <div
-        className={[
-          'relative z-10 w-full rounded-xl border border-border-strong bg-surface shadow-2xl',
-          SIZE_CLASSES[size],
-        ].join(' ')}
-      >
-        <div className="flex items-start justify-between gap-4 border-b border-border-subtle px-6 py-4">
-          <div className="min-w-0">
-            <h2
-              id={titleId}
-              className="text-lg font-semibold text-ink-primary"
-            >
-              {title}
-            </h2>
-            {description && (
-              <p
-                id={descriptionId}
-                className="mt-1 text-sm text-ink-secondary"
-              >
-                {description}
-              </p>
-            )}
-          </div>
-          <button
-            type="button"
+    <AnimatePresence>
+      {open && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          aria-describedby={description ? descriptionId : undefined}
+        >
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 bg-[#040712]/75 backdrop-blur-md"
+            aria-hidden="true"
             onClick={onClose}
-            aria-label="Close modal"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary transition-colors hover:bg-surface-elevated hover:text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 cursor-pointer"
+          />
+
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: 6 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className={[
+              'relative z-10 w-full rounded-2xl border border-border-strong bg-surface shadow-[var(--shadow-modal)]',
+              SIZE_CLASSES[size],
+            ].join(' ')}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+            <div className="flex items-start justify-between gap-4 border-b border-border-subtle px-6 py-5">
+              <div className="min-w-0">
+                <h2
+                  id={titleId}
+                  className="font-display text-lg font-semibold text-ink-primary"
+                >
+                  {title}
+                </h2>
+                {description && (
+                  <p
+                    id={descriptionId}
+                    className="mt-1 text-sm text-ink-secondary"
+                  >
+                    {description}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close modal"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-ink-secondary transition-colors duration-200 hover:bg-surface-elevated hover:text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 cursor-pointer"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="max-h-[75vh] overflow-y-auto px-6 py-5">
+              {children}
+            </div>
+
+            {footer && (
+              <div className="flex items-center justify-end gap-3 border-t border-border-subtle px-6 py-4">
+                {footer}
+              </div>
+            )}
+          </motion.div>
         </div>
-
-        <div className="max-h-[75vh] overflow-y-auto px-6 py-5">{children}</div>
-
-        {footer && (
-          <div className="flex items-center justify-end gap-3 border-t border-border-subtle px-6 py-4">
-            {footer}
-          </div>
-        )}
-      </div>
-    </div>
+      )}
+    </AnimatePresence>
   );
 };

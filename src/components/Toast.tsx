@@ -5,6 +5,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -63,8 +64,8 @@ const VARIANT_CONFIG: Record<
   },
   info: {
     icon: Info,
-    iconClass: 'text-sky-400',
-    borderClass: 'border-info/35',
+    iconClass: 'text-accent-bright',
+    borderClass: 'border-accent/35',
     role: 'status',
   },
 };
@@ -77,10 +78,15 @@ export const Toast: React.FC<{
   const Icon = config.icon;
 
   return (
-    <div
+    <motion.div
+      layout
+      initial={{ opacity: 0, x: 32, scale: 0.96 }}
+      animate={{ opacity: 1, x: 0, scale: 1 }}
+      exit={{ opacity: 0, x: 24, scale: 0.96 }}
+      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
       role={config.role}
       className={[
-        'pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border bg-surface px-4 py-3.5 shadow-xl',
+        'pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-2xl border bg-surface-elevated/95 px-4 py-3.5 shadow-[var(--shadow-modal)] backdrop-blur-md',
         config.borderClass,
       ].join(' ')}
     >
@@ -89,7 +95,7 @@ export const Toast: React.FC<{
         aria-hidden="true"
       />
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-ink-primary">{item.title}</p>
+        <p className="text-sm font-semibold text-ink-primary">{item.title}</p>
         {item.message && (
           <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
             {item.message}
@@ -100,11 +106,11 @@ export const Toast: React.FC<{
         type="button"
         onClick={() => onDismiss(item.id)}
         aria-label={`Dismiss ${item.title}`}
-        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-surface-elevated hover:text-ink-primary cursor-pointer"
+        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors duration-200 hover:bg-surface-hover hover:text-ink-primary cursor-pointer"
       >
         <X className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
-    </div>
+    </motion.div>
   );
 };
 
@@ -120,8 +126,8 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
   const addToast = useCallback(
     (toast: Omit<ToastItem, 'id'>) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const durationMs = toast.durationMs ?? 3200;
-      setToasts((prev) => [...prev.slice(-1), { ...toast, id }]);
+      const durationMs = toast.durationMs ?? 3400;
+      setToasts((prev) => [...prev.slice(-2), { ...toast, id }]);
 
       if (durationMs > 0) {
         window.setTimeout(() => {
@@ -156,9 +162,11 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
         aria-label="Notifications"
         className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-full max-w-sm flex-col gap-2.5"
       >
-        {toasts.map((item) => (
-          <Toast key={item.id} item={item} onDismiss={dismissToast} />
-        ))}
+        <AnimatePresence initial={false}>
+          {toasts.map((item) => (
+            <Toast key={item.id} item={item} onDismiss={dismissToast} />
+          ))}
+        </AnimatePresence>
       </div>
     </ToastContext.Provider>
   );

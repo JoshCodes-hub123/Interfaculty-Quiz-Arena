@@ -1,7 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Maximize2, Minimize2 } from 'lucide-react';
+import { Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import { CountdownOverlay, Spinner } from '../../components';
+import {
+  playCountdownTick,
+  playPodiumFanfare,
+  playRevealChime,
+  unlockProjectorAudio,
+} from '../../lib/projectorAudio';
 import {
   fetchProjectorSnapshot,
   type ProjectorSnapshot,
@@ -29,6 +35,7 @@ export const ProjectorPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isMuted, setIsMuted] = useState(true);
   const [readyIds, setReadyIds] = useState<Set<string>>(new Set());
   const [countdownOverlay, setCountdownOverlay] =
     useState<CountdownBroadcastPayload | null>(null);
@@ -36,6 +43,8 @@ export const ProjectorPage: React.FC = () => {
   const pollInFlightRef = useRef(false);
   const consecutiveFailuresRef = useRef(0);
   const currentPhaseRef = useRef<string>('not_started');
+  const lastSoundTickKeyRef = useRef<string | null>(null);
+  const lastSoundPhaseKeyRef = useRef<string | null>(null);
 
   const refreshProjector = useCallback(async () => {
     if (pollInFlightRef.current) return;
@@ -257,6 +266,49 @@ export const ProjectorPage: React.FC = () => {
     : 1;
   const totalQuestions = Math.max(1, snapshot?.roundQuestions.length ?? 1);
 
+  // Subtle tick in the last 5 seconds when unmuted
+  const tickSecond = Math.ceil(remainingMs / 1000);
+  useEffect(() => {
+    if (
+      isMuted ||
+      phase !== 'question_open' ||
+      state?.is_paused ||
+      tickSecond <= 0 ||
+      tickSecond > 5
+    ) {
+      return;
+    }
+    const tickKey = `${currentRq?.id ?? 'q'}:${tickSecond}`;
+    if (lastSoundTickKeyRef.current === tickKey) return;
+    lastSoundTickKeyRef.current = tickKey;
+    playCountdownTick(tickSecond === 1);
+  }, [isMuted, phase, state?.is_paused, tickSecond, currentRq?.id]);
+
+  // Chime on answer reveal, fanfare on final podium when unmuted
+  useEffect(() => {
+    const phaseKey = `${phase}:${currentRq?.id ?? 'none'}`;
+    if (lastSoundPhaseKeyRef.current === phaseKey) return;
+    const prevKey = lastSoundPhaseKeyRef.current;
+    lastSoundPhaseKeyRef.current = phaseKey;
+
+    if (isMuted || prevKey === null) return;
+    if (phase === 'answer_revealed') {
+      playRevealChime();
+    } else if (phase === 'finished') {
+      playPodiumFanfare();
+    }
+  }, [isMuted, phase, currentRq?.id]);
+
+  const handleToggleMute = () => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      if (!next) {
+        unlockProjectorAudio();
+      }
+      return next;
+    });
+  };
+
   const viewKey = `${phase}-${currentRq?.id ?? 'none'}-${state?.leaderboard_view ?? ''}`;
 
   const renderPhase = () => {
@@ -376,34 +428,52 @@ export const ProjectorPage: React.FC = () => {
   };
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#060910] px-6 py-6 text-ink-primary sm:px-12 sm:py-8">
+    <main className="arena-stage-bg flex min-h-screen flex-col px-8 py-6 text-ink-primary lg:px-14 lg:py-9">
       <header className="flex items-center justify-between gap-6">
-        <span className="text-lg font-semibold tracking-tight text-ink-secondary whitespace-nowrap shrink-0">
+        <span className="truncate font-display text-lg font-semibold tracking-tight text-ink-secondary">
           {snapshot?.competition?.name || 'Interfaculty Quiz Arena'}
         </span>
 
-        <button
-          type="button"
-          onClick={() => void toggleFullscreen()}
-          aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
-          className="inline-flex h-9 items-center gap-2 rounded-lg bg-surface/80 px-3.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-elevated hover:text-ink-primary cursor-pointer whitespace-nowrap shrink-0"
-        >
-          {isFullscreen ? (
-            <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
-          ) : (
-            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-          <span>{isFullscreen ? 'Exit full screen' : 'Full screen'}</span>
-        </button>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            data-testid="projector-sound-toggle"
+            onClick={handleToggleMute}
+            aria-pressed={!isMuted}
+            aria-label={isMuted ? 'Turn sound on' : 'Mute sound'}
+            className="inline-flex h-9 items-center gap-2 rounded-xl border border-border-subtle bg-surface/80 px-3.5 text-xs font-medium text-ink-secondary transition-colors duration-200 hover:bg-surface-elevated hover:text-ink-primary cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {isMuted ? (
+              <VolumeX className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5 text-accent-light" aria-hidden="true" />
+            )}
+            <span>{isMuted ? 'Muted' : 'Sound on'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void toggleFullscreen()}
+            aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
+            className="inline-flex h-9 items-center gap-2 rounded-xl border border-border-subtle bg-surface/80 px-3.5 text-xs font-medium text-ink-secondary transition-colors duration-200 hover:bg-surface-elevated hover:text-ink-primary cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{isFullscreen ? 'Exit full screen' : 'Full screen'}</span>
+          </button>
+        </div>
       </header>
 
       <AnimatePresence mode="wait">
         <motion.div
           key={viewKey}
-          initial={{ opacity: 0, y: 12 }}
+          initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -12 }}
-          transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+          exit={{ opacity: 0, y: -10 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
           className="flex flex-1 flex-col"
         >
           {renderPhase()}

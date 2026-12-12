@@ -3,24 +3,28 @@ import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   BarChart3,
-  Clock,
+  Check,
   Download,
   ExternalLink,
+  FileQuestion,
   Flag,
   Monitor,
   Pause,
   Play,
+  Radio,
   Square,
   Trophy,
   Users,
 } from 'lucide-react';
 import {
   Button,
+  CircularTimer,
   CountdownOverlay,
   Modal,
   Spinner,
   useToast,
 } from '../../../components';
+import { OPTION_THEMES } from '../../../lib/optionColors';
 import {
   adminCloseQuestion,
   adminPause,
@@ -35,7 +39,6 @@ import {
 import {
   buildResultsCsv,
   extractPresenceStatus,
-  formatCountdownSeconds,
   getNextRoundQuestion,
   getPhaseLabel,
   type CountdownBroadcastPayload,
@@ -463,14 +466,19 @@ export const LiveControlPage: React.FC = () => {
     return (
       <div className="space-y-8">
         <div>
-          <h1 className="text-3xl font-bold text-ink-primary">Live control</h1>
+          <h1 className="font-display text-3xl font-bold tracking-tight text-ink-primary">
+            Live control
+          </h1>
           <p className="mt-1.5 text-sm text-ink-secondary">
             Run the competition step by step from here.
           </p>
         </div>
 
-        <section className="flex flex-col items-center justify-center rounded-2xl bg-surface px-6 py-20 text-center">
-          <h2 className="text-lg font-semibold text-ink-primary">
+        <section className="arena-card flex flex-col items-center justify-center px-6 py-20 text-center">
+          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-subtle text-accent-light">
+            <Radio className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h2 className="font-display text-lg font-semibold text-ink-primary">
             Create a competition first
           </h2>
           <p className="mt-2 max-w-md text-sm text-ink-secondary">
@@ -479,7 +487,7 @@ export const LiveControlPage: React.FC = () => {
           <div className="mt-7">
             <Link
               to="/admin/competition"
-              className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-white transition-colors hover:bg-accent-hover"
+              className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-white shadow-[0_8px_24px_-6px_rgba(99,102,241,0.55)] transition-all duration-200 hover:bg-accent-hover"
             >
               Go to Competition
             </Link>
@@ -494,7 +502,9 @@ export const LiveControlPage: React.FC = () => {
       <div className="space-y-8">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-bold text-ink-primary">Live control</h1>
+            <h1 className="font-display text-3xl font-bold tracking-tight text-ink-primary">
+              Live control
+            </h1>
             <p className="mt-1.5 text-sm text-ink-secondary">
               {competition.name}
             </p>
@@ -503,7 +513,7 @@ export const LiveControlPage: React.FC = () => {
             href="/projector"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex h-9 items-center gap-2 rounded-lg border border-border-strong bg-surface-elevated px-3.5 text-xs font-medium text-ink-primary transition-colors hover:bg-surface-hover whitespace-nowrap shrink-0"
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-border-strong bg-surface-elevated px-4 text-xs font-medium text-ink-primary transition-colors duration-200 hover:bg-surface-hover whitespace-nowrap shrink-0"
           >
             <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Open projector screen</span>
@@ -511,8 +521,11 @@ export const LiveControlPage: React.FC = () => {
           </a>
         </div>
 
-        <section className="flex flex-col items-center justify-center rounded-2xl bg-surface px-6 py-20 text-center">
-          <h2 className="text-lg font-semibold text-ink-primary">
+        <section className="arena-card flex flex-col items-center justify-center px-6 py-20 text-center">
+          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-subtle text-accent-light">
+            <FileQuestion className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h2 className="font-display text-lg font-semibold text-ink-primary">
             No questions ready for the round
           </h2>
           <p className="mt-2 max-w-md text-sm text-ink-secondary">
@@ -521,7 +534,7 @@ export const LiveControlPage: React.FC = () => {
           <div className="mt-7">
             <Link
               to="/admin/go-live"
-              className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-white transition-colors hover:bg-accent-hover"
+              className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-white shadow-[0_8px_24px_-6px_rgba(99,102,241,0.55)] transition-all duration-200 hover:bg-accent-hover"
             >
               Go to Go live
             </Link>
@@ -568,7 +581,9 @@ export const LiveControlPage: React.FC = () => {
       {/* Header row with always-visible Open projector screen + online count */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-ink-primary">Live control</h1>
+          <h1 className="font-display text-3xl font-bold tracking-tight text-ink-primary">
+            Live control
+          </h1>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-secondary">
             <span>{competition.name}</span>
             <span aria-hidden="true">&middot;</span>
@@ -583,7 +598,7 @@ export const LiveControlPage: React.FC = () => {
               data-testid="live-online-count"
               className="inline-flex items-center gap-1.5 tabular-nums"
             >
-              <Users className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+              <Users className="h-3.5 w-3.5 text-accent-light" aria-hidden="true" />
               <span>
                 {onlineAcceptedCount} of {totalAcceptedCount} online
               </span>
@@ -595,9 +610,9 @@ export const LiveControlPage: React.FC = () => {
           href="/projector"
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex h-10 items-center gap-2 rounded-xl border border-border-strong bg-surface px-4 text-sm font-medium text-ink-primary transition-colors hover:bg-surface-elevated whitespace-nowrap shrink-0"
+          className="inline-flex h-10 items-center gap-2 rounded-xl border border-border-strong bg-surface-elevated px-4 text-sm font-medium text-ink-primary transition-colors duration-200 hover:bg-surface-hover whitespace-nowrap shrink-0"
         >
-          <Monitor className="h-4 w-4 text-ink-secondary" aria-hidden="true" />
+          <Monitor className="h-4 w-4 text-accent-light" aria-hidden="true" />
           <span>Open projector screen</span>
           <ExternalLink className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
         </a>
@@ -606,25 +621,30 @@ export const LiveControlPage: React.FC = () => {
       {loadError && (
         <div
           role="alert"
-          className="rounded-xl bg-danger-subtle px-4 py-3 text-sm text-red-200"
+          className="rounded-xl border border-red-400/25 bg-danger-subtle px-4 py-3 text-sm text-red-200"
         >
           {loadError}
         </div>
       )}
 
       {/* Main Live Stage Card */}
-      <section className="space-y-6 rounded-2xl bg-surface p-6 sm:p-8">
-        {/* Top strip: Question progress & giant countdown */}
+      <section className="arena-card space-y-6 p-6 sm:p-8">
+        {/* Top strip: Question progress & circular countdown */}
         <div className="flex flex-wrap items-center justify-between gap-6 border-b border-border-subtle pb-6">
           <div>
             <p className="text-xs font-medium text-ink-muted">Current status</p>
-            <p className="mt-1 text-2xl font-bold text-white">{phaseLabel}</p>
-            {currentRq && phase !== 'not_started' && phase !== 'waiting' && phase !== 'finished' && (
-              <p className="mt-1 text-sm text-ink-secondary tabular-nums">
-                {currentRq.round_name} &middot; Question {currentQuestionIndex + 1} of{' '}
-                {roundQuestions.length}
-              </p>
-            )}
+            <p className="mt-1 font-display text-2xl font-bold text-white">
+              {phaseLabel}
+            </p>
+            {currentRq &&
+              phase !== 'not_started' &&
+              phase !== 'waiting' &&
+              phase !== 'finished' && (
+                <p className="mt-1 text-sm text-ink-secondary tabular-nums">
+                  {currentRq.round_name} &middot; Question {currentQuestionIndex + 1} of{' '}
+                  {roundQuestions.length}
+                </p>
+              )}
           </div>
 
           {(phase === 'question_open' || phase === 'question_closed') && (
@@ -633,30 +653,21 @@ export const LiveControlPage: React.FC = () => {
                 <p className="text-xs font-medium text-ink-muted">Answered</p>
                 <p
                   data-testid="live-answered-counter"
-                  className="mt-1 text-2xl font-bold text-ink-primary tabular-nums"
+                  className="mt-1 font-display text-2xl font-bold text-ink-primary tabular-nums"
                 >
                   {snapshot?.answeredCount ?? 0} of {totalAcceptedCount} answered
                 </p>
               </div>
 
-              <div
-                data-testid="live-countdown"
-                className={[
-                  'flex min-w-[7.5rem] items-center justify-center gap-2 rounded-2xl bg-canvas px-5 py-3 text-4xl font-bold tabular-nums sm:text-5xl',
-                  phase === 'question_closed' ||
-                  (!state?.is_paused && remainingMs <= 5000)
-                    ? 'text-red-400'
-                    : state?.is_paused
-                      ? 'text-amber-300'
-                      : 'text-white',
-                ].join(' ')}
-              >
-                <Clock className="h-7 w-7 opacity-70" aria-hidden="true" />
-                <span>
-                  {phase === 'question_closed'
-                    ? '0s'
-                    : `${formatCountdownSeconds(remainingMs)}s`}
-                </span>
+              <div data-testid="live-countdown">
+                <CircularTimer
+                  remainingMs={phase === 'question_closed' ? 0 : remainingMs}
+                  totalSeconds={currentRq?.time_limit_seconds ?? 30}
+                  isPaused={Boolean(state?.is_paused)}
+                  isClosed={phase === 'question_closed'}
+                  size="sm"
+                  showUnit
+                />
               </div>
             </div>
           )}
@@ -669,34 +680,45 @@ export const LiveControlPage: React.FC = () => {
             phase === 'answer_revealed' ||
             phase === 'stats') && (
             <div className="space-y-4">
-              <p className="text-xl font-semibold leading-snug text-white sm:text-2xl">
+              <p className="font-display text-xl font-semibold leading-snug text-white sm:text-2xl">
                 {currentRq.text}
               </p>
 
-              <div className="grid gap-2.5 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-2">
                 {OPTION_LETTERS.map((letter) => {
+                  const isRevealed =
+                    phase === 'answer_revealed' || phase === 'stats';
                   const isCorrect =
-                    (phase === 'answer_revealed' || phase === 'stats') &&
-                    currentRq.correct_option === letter;
+                    isRevealed && currentRq.correct_option === letter;
+                  const theme = OPTION_THEMES[letter];
+
                   return (
                     <div
                       key={letter}
                       className={[
-                        'flex items-center gap-3 rounded-xl px-4 py-3 text-sm',
+                        'flex items-center gap-3 rounded-xl border px-4 py-3 text-sm transition-all duration-200',
                         isCorrect
-                          ? 'bg-success-subtle text-emerald-200 ring-1 ring-emerald-400/50'
-                          : 'bg-canvas text-ink-secondary',
+                          ? 'border-emerald-400/70 bg-emerald-500/15 text-emerald-100 shadow-[0_0_24px_-6px_rgba(16,185,129,0.45)]'
+                          : isRevealed
+                            ? 'border-border-subtle bg-canvas/60 text-ink-muted opacity-60'
+                            : `${theme.border} ${theme.bg} text-ink-primary`,
                       ].join(' ')}
                     >
                       <span
                         className={[
-                          'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold',
+                          'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-display text-xs font-bold',
                           isCorrect
                             ? 'bg-emerald-500 text-slate-950'
-                            : 'bg-surface text-ink-primary',
+                            : isRevealed
+                              ? 'bg-surface text-ink-muted'
+                              : theme.badge,
                         ].join(' ')}
                       >
-                        {letter}
+                        {isCorrect ? (
+                          <Check className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          letter
+                        )}
                       </span>
                       <span className="font-medium text-ink-primary">
                         {currentRq.options[letter]}
@@ -714,7 +736,7 @@ export const LiveControlPage: React.FC = () => {
           {(phase === 'not_started' || phase === 'waiting') && (
             <div
               data-testid="live-ready-panel"
-              className="space-y-3 rounded-xl bg-canvas p-4 sm:p-5"
+              className="space-y-3 rounded-xl border border-border-subtle bg-canvas/70 p-4 sm:p-5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p
@@ -737,7 +759,7 @@ export const LiveControlPage: React.FC = () => {
                   {readyParticipantsList.map((member) => (
                     <li
                       key={member.id}
-                      className="flex items-center justify-between gap-3 rounded-lg bg-surface px-3.5 py-2.5 text-sm"
+                      className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-sm"
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span
@@ -1048,7 +1070,7 @@ export const LiveControlPage: React.FC = () => {
       </section>
 
       {/* Compact Projector Preview Strip */}
-      <section className="rounded-2xl bg-surface p-5 sm:p-6">
+      <section className="arena-card p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <p className="text-xs font-medium text-ink-muted">
@@ -1061,7 +1083,7 @@ export const LiveControlPage: React.FC = () => {
             href="/projector"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-xs font-medium text-accent transition-colors hover:text-blue-300 whitespace-nowrap shrink-0"
+            className="text-xs font-medium text-accent-light transition-colors duration-200 hover:text-white whitespace-nowrap shrink-0"
           >
             View big screen
           </a>

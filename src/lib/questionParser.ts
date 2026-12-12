@@ -473,21 +473,69 @@ export function parseQuestionsFromTableRows(
 
       const rawMarksStr = marksIdx !== -1 ? (row[marksIdx] ?? '').trim() : '';
       const rawMarks = rawMarksStr !== '' ? Number(rawMarksStr) : NaN;
-      const hasMarks = Number.isInteger(rawMarks) && rawMarks >= 0;
+      let finalMarks = defaults.marks;
+      let marksOverridden = false;
+      const notes: string[] = [];
+
+      if (rawMarksStr !== '') {
+        if (Number.isFinite(rawMarks)) {
+          const rounded = Math.round(rawMarks);
+          if (rounded < 0) {
+            finalMarks = 0;
+            marksOverridden = true;
+            notes.push('Marks adjusted to 0');
+          } else if (rounded !== rawMarks) {
+            finalMarks = rounded;
+            marksOverridden = true;
+            notes.push(`Marks rounded to ${rounded}`);
+          } else {
+            finalMarks = rounded;
+            marksOverridden = true;
+          }
+        } else {
+          notes.push(`Marks adjusted to ${defaults.marks}`);
+        }
+      }
 
       const rawSecStr = secIdx !== -1 ? (row[secIdx] ?? '').trim() : '';
       const rawSec = rawSecStr !== '' ? Number(rawSecStr) : NaN;
-      const hasSec = Number.isInteger(rawSec) && rawSec >= 5 && rawSec <= 600;
+      let finalSec = defaults.seconds;
+      let secOverridden = false;
+
+      if (rawSecStr !== '') {
+        if (Number.isFinite(rawSec)) {
+          const rounded = Math.round(rawSec);
+          if (rounded < 5) {
+            finalSec = 5;
+            secOverridden = true;
+            notes.push('Time adjusted to 5s (min 5s)');
+          } else if (rounded > 600) {
+            finalSec = 600;
+            secOverridden = true;
+            notes.push('Time adjusted to 600s (max 600s)');
+          } else if (rounded !== rawSec) {
+            finalSec = rounded;
+            secOverridden = true;
+            notes.push(`Time rounded to ${rounded}s`);
+          } else {
+            finalSec = rounded;
+            secOverridden = true;
+          }
+        } else {
+          notes.push(`Time adjusted to ${defaults.seconds}s`);
+        }
+      }
 
       drafts.push({
         tempId: createTempQuestionId(),
         prompt,
         options,
         correctOption,
-        marks: hasMarks ? rawMarks : defaults.marks,
-        seconds: hasSec ? rawSec : defaults.seconds,
-        marksOverridden: hasMarks,
-        secondsOverridden: hasSec,
+        marks: finalMarks,
+        seconds: finalSec,
+        marksOverridden,
+        secondsOverridden: secOverridden,
+        adjustmentNote: notes.length > 0 ? notes.join(' · ') : null,
       });
     }
     return drafts;
@@ -510,20 +558,55 @@ export function parseQuestionsFromTableRows(
       const correctOption = matchAnswerTextToOption(row[5] ?? '', options);
       const rawMarksStr = (row[6] ?? '').trim();
       const rawMarks = rawMarksStr !== '' ? Number(rawMarksStr) : NaN;
-      const hasMarks = Number.isInteger(rawMarks) && rawMarks >= 0;
+      let finalMarks = defaults.marks;
+      let marksOverridden = false;
+      const notes: string[] = [];
+
+      if (rawMarksStr !== '' && Number.isFinite(rawMarks)) {
+        const rounded = Math.round(rawMarks);
+        if (rounded < 0) {
+          finalMarks = 0;
+          marksOverridden = true;
+          notes.push('Marks adjusted to 0');
+        } else {
+          finalMarks = rounded;
+          marksOverridden = true;
+          if (rounded !== rawMarks) notes.push(`Marks rounded to ${rounded}`);
+        }
+      }
+
       const rawSecStr = (row[7] ?? '').trim();
       const rawSec = rawSecStr !== '' ? Number(rawSecStr) : NaN;
-      const hasSec = Number.isInteger(rawSec) && rawSec >= 5 && rawSec <= 600;
+      let finalSec = defaults.seconds;
+      let secOverridden = false;
+
+      if (rawSecStr !== '' && Number.isFinite(rawSec)) {
+        const rounded = Math.round(rawSec);
+        if (rounded < 5) {
+          finalSec = 5;
+          secOverridden = true;
+          notes.push('Time adjusted to 5s (min 5s)');
+        } else if (rounded > 600) {
+          finalSec = 600;
+          secOverridden = true;
+          notes.push('Time adjusted to 600s (max 600s)');
+        } else {
+          finalSec = rounded;
+          secOverridden = true;
+          if (rounded !== rawSec) notes.push(`Time rounded to ${rounded}s`);
+        }
+      }
 
       return {
         tempId: createTempQuestionId(),
         prompt: row[0] ?? '',
         options,
         correctOption,
-        marks: hasMarks ? rawMarks : defaults.marks,
-        seconds: hasSec ? rawSec : defaults.seconds,
-        marksOverridden: hasMarks,
-        secondsOverridden: hasSec,
+        marks: finalMarks,
+        seconds: finalSec,
+        marksOverridden,
+        secondsOverridden: secOverridden,
+        adjustmentNote: notes.length > 0 ? notes.join(' · ') : null,
       };
     });
   }

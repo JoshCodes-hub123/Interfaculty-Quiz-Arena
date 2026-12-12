@@ -30,18 +30,13 @@ export const Card: React.FC<CardProps> = ({
 
   return (
     <section
-      className={[
-        'rounded-2xl bg-surface',
-        className,
-      ]
-        .filter(Boolean)
-        .join(' ')}
+      className={['arena-card', className].filter(Boolean).join(' ')}
     >
       {hasHeader && (
         <div className="flex items-start justify-between gap-4 border-b border-border-subtle px-6 py-5">
           <div className="min-w-0">
             {title && (
-              <h2 className="text-base font-semibold text-ink-primary">
+              <h2 className="font-display text-base font-semibold text-ink-primary">
                 {title}
               </h2>
             )}

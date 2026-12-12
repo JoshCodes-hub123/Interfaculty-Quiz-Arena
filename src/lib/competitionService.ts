@@ -3,7 +3,7 @@ import { generateJoinCode } from './questionParser';
 import {
   formatSupabaseError,
   parseStrictCorrectOption,
-  saveQuestionsTransaction,
+  saveQuestionsInBatches,
   validateQuestionInputForSave,
 } from './questionSave';
 import {
@@ -574,15 +574,18 @@ export async function deleteCompetition(competitionId: string): Promise<void> {
 export async function saveDraftQuestions(
   competitionId: string | null | undefined,
   validDrafts: DraftQuestion[],
-): Promise<number> {
+  onProgress?: (savedCount: number, totalCount: number) => void,
+): Promise<{ savedCount: number; savedTempIds: string[] }> {
   if (!competitionId || !competitionId.trim()) {
     throw new Error('Create a competition first');
   }
-  if (validDrafts.length === 0) return 0;
+  if (validDrafts.length === 0) {
+    return { savedCount: 0, savedTempIds: [] };
+  }
 
   const client = getSupabaseClient();
 
-  return saveQuestionsTransaction(
+  return saveQuestionsInBatches(
     {
       insertQuestions: async (rows) => {
         const { data, error } = await client
@@ -605,7 +608,11 @@ export async function saveDraftQuestions(
     },
     competitionId,
     validDrafts,
-    (msg, err) => console.error(`[QuizArena] ${msg}`, err),
+    {
+      batchSize: 50,
+      onProgress,
+      logger: (msg, err) => console.error(`[QuizArena] ${msg}`, err),
+    },
   );
 }
 
@@ -693,6 +700,41 @@ export async function deleteSavedQuestion(questionId: string): Promise<void> {
   if (error) {
     console.error('[QuizArena] Failed to delete question:', error);
     throw new Error(formatSupabaseError(error, 'Could not delete this question.'));
+  }
+}
+
+export async function deleteAllSavedQuestions(
+  competitionId: string,
+  questionIds: string[],
+): Promise<void> {
+  const client = getSupabaseClient();
+
+  // Delete question_keys in safe chunks of 100 first
+  for (let i = 0; i < questionIds.length; i += 100) {
+    const chunk = questionIds.slice(i, i + 100);
+    const { error: keyDelErr } = await client
+      .from('question_keys')
+      .delete()
+      .in('question_id', chunk);
+
+    if (keyDelErr) {
+      console.error('[QuizArena] Failed to delete question_keys batch:', keyDelErr);
+      throw new Error(
+        formatSupabaseError(keyDelErr, 'Could not delete answer keys.'),
+      );
+    }
+  }
+
+  const { error } = await client
+    .from('questions')
+    .delete()
+    .eq('competition_id', competitionId);
+
+  if (error) {
+    console.error('[QuizArena] Failed to delete all questions:', error);
+    throw new Error(
+      formatSupabaseError(error, 'Could not delete all questions.'),
+    );
   }
 }
 

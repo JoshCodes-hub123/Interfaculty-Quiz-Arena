@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, FileQuestion, Radio } from 'lucide-react';
 import { Button, Spinner, useToast } from '../../../components';
 import { saveMainRoundSetup } from '../../../lib/competitionService';
 import { adminSetDisplay } from '../../../lib/liveAdminService';
@@ -113,14 +113,19 @@ export const GoLivePage: React.FC = () => {
     return (
       <div className="space-y-8">
         <div>
-          <h1 className="text-3xl font-bold text-ink-primary">Go live</h1>
+          <h1 className="font-display text-3xl font-bold tracking-tight text-ink-primary">
+            Go live
+          </h1>
           <p className="mt-1.5 text-sm text-ink-secondary">
             Choose how many questions to play and how long contestants have.
           </p>
         </div>
 
-        <section className="flex flex-col items-center justify-center rounded-2xl bg-surface px-6 py-20 text-center">
-          <h2 className="text-lg font-semibold text-ink-primary">
+        <section className="arena-card flex flex-col items-center justify-center px-6 py-20 text-center">
+          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-subtle text-accent-light">
+            <Radio className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h2 className="font-display text-lg font-semibold text-ink-primary">
             Create a competition first
           </h2>
           <p className="mt-2 max-w-md text-sm text-ink-secondary">
@@ -129,7 +134,7 @@ export const GoLivePage: React.FC = () => {
           <div className="mt-7">
             <Link
               to="/admin/competition"
-              className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-white transition-colors hover:bg-accent-hover"
+              className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-white shadow-[0_8px_24px_-6px_rgba(99,102,241,0.55)] transition-all duration-200 hover:bg-accent-hover"
             >
               Go to Competition
             </Link>
@@ -143,14 +148,19 @@ export const GoLivePage: React.FC = () => {
     return (
       <div className="space-y-8">
         <div>
-          <h1 className="text-3xl font-bold text-ink-primary">Go live</h1>
+          <h1 className="font-display text-3xl font-bold tracking-tight text-ink-primary">
+            Go live
+          </h1>
           <p className="mt-1.5 text-sm text-ink-secondary">
             Choose how many questions to play and how long contestants have.
           </p>
         </div>
 
-        <section className="flex flex-col items-center justify-center rounded-2xl bg-surface px-6 py-20 text-center">
-          <h2 className="text-lg font-semibold text-ink-primary">
+        <section className="arena-card flex flex-col items-center justify-center px-6 py-20 text-center">
+          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-subtle text-accent-light">
+            <FileQuestion className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h2 className="font-display text-lg font-semibold text-ink-primary">
             No saved questions yet
           </h2>
           <p className="mt-2 max-w-md text-sm text-ink-secondary">
@@ -159,7 +169,7 @@ export const GoLivePage: React.FC = () => {
           <div className="mt-7">
             <Link
               to="/admin/questions"
-              className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-white transition-colors hover:bg-accent-hover"
+              className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-white shadow-[0_8px_24px_-6px_rgba(99,102,241,0.55)] transition-all duration-200 hover:bg-accent-hover"
             >
               Go to Questions
             </Link>
@@ -172,7 +182,9 @@ export const GoLivePage: React.FC = () => {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-3xl font-bold text-ink-primary">Go live</h1>
+        <h1 className="font-display text-3xl font-bold tracking-tight text-ink-primary">
+          Go live
+        </h1>
         <p className="mt-1.5 text-sm text-ink-secondary">
           Choose how many questions to play and how long contestants have, then
           start the quiz.
@@ -181,10 +193,10 @@ export const GoLivePage: React.FC = () => {
 
       <form
         onSubmit={handleSaveAndOpen}
-        className="max-w-lg space-y-6 rounded-2xl bg-surface p-6 sm:p-8"
+        className="arena-card max-w-lg space-y-6 p-6 sm:p-8"
       >
         {hasScores && (
-          <div className="rounded-xl bg-warning-subtle px-4 py-3 text-sm text-amber-200">
+          <div className="rounded-xl border border-amber-400/25 bg-warning-subtle px-4 py-3 text-sm text-amber-200">
             Scores have already been recorded for this competition, so the
             existing question order will stay locked.
           </div>
@@ -206,7 +218,7 @@ export const GoLivePage: React.FC = () => {
             required
             value={questionCount}
             onChange={(e) => setQuestionCount(e.target.value)}
-            className="mt-2 block h-11 w-full rounded-xl border border-border-subtle bg-canvas px-3.5 text-base text-ink-primary tabular-nums focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+            className="mt-2 block h-12 w-full rounded-xl border border-border-subtle bg-canvas/80 px-4 font-display text-lg font-semibold text-ink-primary tabular-nums transition-colors duration-200 focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           />
           <p className="mt-1.5 text-xs text-ink-muted tabular-nums">
             Up to {questions.length} saved{' '}
@@ -230,7 +242,7 @@ export const GoLivePage: React.FC = () => {
             required
             value={secondsPerQuestion}
             onChange={(e) => setSecondsPerQuestion(e.target.value)}
-            className="mt-2 block h-11 w-full rounded-xl border border-border-subtle bg-canvas px-3.5 text-base text-ink-primary tabular-nums focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+            className="mt-2 block h-12 w-full rounded-xl border border-border-subtle bg-canvas/80 px-4 font-display text-lg font-semibold text-ink-primary tabular-nums transition-colors duration-200 focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           />
         </div>
 

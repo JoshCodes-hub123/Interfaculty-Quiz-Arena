@@ -58,6 +58,11 @@ function mapCompetitionRow(
   row: Record<string, unknown>,
   schema: DetectedSchema,
 ): Competition {
+  const rawMode = String(row.mode ?? '').trim().toLowerCase();
+  const mode = rawMode === 'game' ? 'game' : 'teams';
+  const revealRaw = Number(row.reveal_seconds);
+  const leaderboardRaw = Number(row.leaderboard_seconds);
+
   return {
     id: String(row.id ?? ''),
     name: String(row[schema.competitions.nameCol] ?? row.name ?? row.title ?? ''),
@@ -67,6 +72,20 @@ function mapCompetitionRow(
     status: schema.competitions.statusCol
       ? (row[schema.competitions.statusCol] as string | null) ?? null
       : null,
+    mode,
+    joining_open:
+      typeof row.joining_open === 'boolean' ? row.joining_open : true,
+    auto_play: typeof row.auto_play === 'boolean' ? row.auto_play : true,
+    reveal_seconds:
+      Number.isInteger(revealRaw) && revealRaw >= 1 && revealRaw <= 60
+        ? revealRaw
+        : 5,
+    leaderboard_seconds:
+      Number.isInteger(leaderboardRaw) &&
+      leaderboardRaw >= 1 &&
+      leaderboardRaw <= 60
+        ? leaderboardRaw
+        : 6,
     created_at: String(row.created_at ?? ''),
   };
 }
@@ -411,6 +430,7 @@ export async function createCompetitionWithFaculties(
   const compPayload: Record<string, unknown> = {
     [schema.competitions.nameCol]: name.trim(),
     [schema.competitions.joinCodeCol]: generateJoinCode(6),
+    mode: 'teams',
   };
   if (schema.competitions.isActiveCol) {
     compPayload[schema.competitions.isActiveCol] = true;
@@ -473,6 +493,101 @@ export async function createCompetitionWithFaculties(
       mapFacultyRow(r, schema),
     ),
   };
+}
+
+export async function createGameCompetition(name: string): Promise<Competition> {
+  const client = getSupabaseClient();
+  const schema = await resolveSchema(client);
+
+  if (schema.competitions.isActiveCol) {
+    await client
+      .from('competitions')
+      .update({ [schema.competitions.isActiveCol]: false })
+      .eq(schema.competitions.isActiveCol, true);
+  } else if (schema.competitions.statusCol) {
+    await client
+      .from('competitions')
+      .update({ [schema.competitions.statusCol]: 'ended' })
+      .in(schema.competitions.statusCol, ['active', 'live', 'open']);
+  }
+
+  const compPayload: Record<string, unknown> = {
+    [schema.competitions.nameCol]: name.trim(),
+    [schema.competitions.joinCodeCol]: generateJoinCode(6),
+    mode: 'game',
+    joining_open: true,
+    auto_play: true,
+    reveal_seconds: 5,
+    leaderboard_seconds: 6,
+  };
+  if (schema.competitions.isActiveCol) {
+    compPayload[schema.competitions.isActiveCol] = true;
+  } else if (schema.competitions.statusCol) {
+    compPayload[schema.competitions.statusCol] = 'active';
+  }
+
+  const { data: compData, error: compError } = await client
+    .from('competitions')
+    .insert(compPayload)
+    .select('*')
+    .single();
+
+  if (compError || !compData) {
+    console.error('[QuizArena] Failed to create game:', compError);
+    throw new Error(
+      formatSupabaseError(
+        compError,
+        'Could not create the game. Please try again.',
+      ),
+    );
+  }
+
+  return mapCompetitionRow(compData as Record<string, unknown>, schema);
+}
+
+export async function updateCompetitionSettings(
+  competitionId: string,
+  updates: {
+    name?: string;
+    joining_open?: boolean;
+    auto_play?: boolean;
+    reveal_seconds?: number;
+    leaderboard_seconds?: number;
+  },
+): Promise<void> {
+  const client = getSupabaseClient();
+  const schema = await resolveSchema(client);
+
+  const payload: Record<string, unknown> = {};
+  if (updates.name !== undefined) {
+    payload[schema.competitions.nameCol] = updates.name.trim();
+  }
+  if (updates.joining_open !== undefined) {
+    payload.joining_open = updates.joining_open;
+  }
+  if (updates.auto_play !== undefined) {
+    payload.auto_play = updates.auto_play;
+  }
+  if (updates.reveal_seconds !== undefined) {
+    payload.reveal_seconds = updates.reveal_seconds;
+  }
+  if (updates.leaderboard_seconds !== undefined) {
+    payload.leaderboard_seconds = updates.leaderboard_seconds;
+  }
+
+  if (Object.keys(payload).length === 0) return;
+
+  const { error } = await client
+    .from('competitions')
+    .update(payload)
+    .eq('id', competitionId);
+
+  if (error) {
+    console.error('[QuizArena] Failed to update competition settings:', error);
+    throw new Error(
+      formatSupabaseError(error, 'Could not save your changes. Please try again.'),
+    );
+  }
 }
 
 export async function updateCompetitionAndFaculties(

@@ -1,8 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Check, Clock, Monitor, RefreshCw, Trophy, WifiOff } from 'lucide-react';
+import {
+  Check,
+  Clock,
+  Monitor,
+  RefreshCw,
+  Sparkles,
+  Trophy,
+  Users,
+  WifiOff,
+} from 'lucide-react';
 import { Button, CountdownOverlay, Spinner } from '../../components';
 import {
+  computeJitterMs,
+  computePlayerPollDelayMs,
+} from '../../lib/gameModeLogic';
+import {
+  extractPresenceStatus,
   parseCountdownBroadcast,
   type CountdownBroadcastPayload,
 } from '../../lib/liveQuizLogic';
@@ -11,9 +25,12 @@ import {
   shouldFetchLiveQuestionForPhase,
 } from '../../lib/participantAuthLogic';
 import {
+  ensureAnonymousSession,
   fetchLiveQuestionDetailed,
   fetchMyJoinStatus,
   fetchMyResult,
+  fetchMyStanding,
+  fetchOpenGame,
   fetchOwnCompetitionState,
   getCurrentSessionUserId,
   resetParticipantSession,
@@ -23,6 +40,8 @@ import { supabase, syncRealtimeAuth } from '../../lib/supabase';
 import type {
   CompetitionStateRow,
   LiveQuestionData,
+  MyStandingData,
+  OpenGameInfo,
   OptionLetter,
   ParticipantJoinStatus,
   ParticipantResultData,
@@ -31,9 +50,11 @@ import {
   useServerCountdown,
   useServerTimeOffset,
 } from '../../lib/useServerTimeOffset';
+import { GameJoinView } from './components/GameJoinView';
 import { JoinView } from './components/JoinView';
 import { LiveQuestionView } from './components/LiveQuestionView';
 import { ResultView } from './components/ResultView';
+import { StandingCard } from './components/StandingCard';
 
 export const PlayPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -43,6 +64,10 @@ export const PlayPage: React.FC = () => {
 
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [openGame, setOpenGame] = useState<OpenGameInfo | null>(null);
+  const [checkingGame, setCheckingGame] = useState(false);
+  const [useTeamCodeJoin, setUseTeamCodeJoin] = useState(Boolean(prefilledCode));
+
   const [joinStatus, setJoinStatus] = useState<ParticipantJoinStatus>({
     status: 'none',
     request_id: null,
@@ -52,6 +77,7 @@ export const PlayPage: React.FC = () => {
     name: '',
     faculty_id: null,
     faculty_name: '',
+    mode: null,
   });
   const [wasAcceptedPreviously, setWasAcceptedPreviously] = useState(false);
 
@@ -59,6 +85,7 @@ export const PlayPage: React.FC = () => {
   const [resolvedCompId, setResolvedCompId] = useState<string | null>(null);
   const [consecutivePollFailures, setConsecutivePollFailures] = useState(0);
   const [isReady, setIsReady] = useState(false);
+  const [presencePlayerCount, setPresencePlayerCount] = useState(1);
   const [countdownOverlay, setCountdownOverlay] =
     useState<CountdownBroadcastPayload | null>(null);
 
@@ -72,43 +99,38 @@ export const PlayPage: React.FC = () => {
 
   const [myResult, setMyResult] = useState<ParticipantResultData | null>(null);
   const [loadingResult, setLoadingResult] = useState(false);
+  const [myStanding, setMyStanding] = useState<MyStandingData | null>(null);
+  const [loadingStanding, setLoadingStanding] = useState(false);
   const [restarting, setRestarting] = useState(false);
 
   const activeQuestionIdRef = useRef<string | null>(null);
   const lastFetchedRevealRqRef = useRef<string | null>(null);
+  const lastFetchedStandingKeyRef = useRef<string | null>(null);
+  const realtimeHealthyRef = useRef(false);
   const isReadyRef = useRef(false);
   const currentPhaseRef = useRef<string>('not_started');
   const joinStatusRef = useRef<ParticipantJoinStatus>(joinStatus);
   joinStatusRef.current = joinStatus;
-  const presenceChannelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null);
+  const presenceChannelRef = useRef<
+    ReturnType<NonNullable<typeof supabase>['channel']> | null
+  >(null);
 
   const connected = isPollConnected(consecutivePollFailures);
 
-  const loadJoinStatus = useCallback(async () => {
+  // Determine whether the joined player is in Game Mode vs Team Mode
+  const isGameMode =
+    joinStatus.mode === 'game' ||
+    (joinStatus.mode !== 'teams' &&
+      !joinStatus.faculty_id &&
+      !joinStatus.faculty_name);
+
+  const loadOpenGame = useCallback(async () => {
+    setCheckingGame(true);
     try {
-      const next = await fetchMyJoinStatus();
+      const game = await fetchOpenGame();
+      setOpenGame(game);
       setBootError(null);
-      setJoinStatus((prev) => {
-        // If previously accepted and now disappeared, show removed state
-        if (prev.status === 'accepted' && next.status === 'none') {
-          return { ...prev, status: 'removed' };
-        }
-        return next;
-      });
-      if (next.status === 'accepted') {
-        setWasAcceptedPreviously(true);
-        if (next.competition_id) {
-          try {
-            window.localStorage.setItem(
-              `quiz_was_accepted:${next.competition_id}`,
-              '1',
-            );
-          } catch {
-            // ignore storage errors
-          }
-        }
-      }
-      return next;
+      return game;
     } catch (err) {
       setBootError(
         err instanceof Error
@@ -117,16 +139,63 @@ export const PlayPage: React.FC = () => {
       );
       return null;
     } finally {
-      setBooting(false);
+      setCheckingGame(false);
     }
   }, []);
 
-  // Initial check: call my_join_status first
+  const loadJoinStatus = useCallback(
+    async (checkOpenGameWhenNone = false) => {
+      try {
+        // Sign in anonymously first so RPCs have a valid session
+        await ensureAnonymousSession();
+        const next = await fetchMyJoinStatus();
+        setBootError(null);
+        setJoinStatus((prev) => {
+          // If previously accepted and now disappeared, show removed state
+          if (prev.status === 'accepted' && next.status === 'none') {
+            return { ...prev, status: 'removed' };
+          }
+          return next;
+        });
+
+        if (next.status === 'accepted') {
+          setWasAcceptedPreviously(true);
+          if (next.competition_id) {
+            try {
+              window.localStorage.setItem(
+                `quiz_was_accepted:${next.competition_id}`,
+                '1',
+              );
+            } catch {
+              // ignore storage errors
+            }
+          }
+        } else if (next.status === 'none' && checkOpenGameWhenNone && !prefilledCode) {
+          const game = await fetchOpenGame();
+          setOpenGame(game);
+        }
+
+        return next;
+      } catch (err) {
+        setBootError(
+          err instanceof Error
+            ? err.message
+            : 'Could not connect to the quiz right now.',
+        );
+        return null;
+      } finally {
+        setBooting(false);
+      }
+    },
+    [prefilledCode],
+  );
+
+  // Initial boot: sign in anonymously -> my_join_status -> if none & no ?code=, get_open_game
   useEffect(() => {
-    void loadJoinStatus();
+    void loadJoinStatus(true);
   }, [loadJoinStatus]);
 
-  // While waiting to be accepted: subscribe to own join_requests + focus + 3s poll
+  // While waiting to be accepted (Team Mode only): subscribe to own join_requests + focus + 3s poll
   useEffect(() => {
     if (joinStatus.status !== 'pending' || !supabase) return;
 
@@ -136,7 +205,7 @@ export const PlayPage: React.FC = () => {
 
     const safeRefresh = () => {
       if (active) {
-        void loadJoinStatus();
+        void loadJoinStatus(false);
       }
     };
 
@@ -151,7 +220,9 @@ export const PlayPage: React.FC = () => {
           : undefined;
 
       channel = client
-        .channel(`participant-join-request-${joinStatus.request_id ?? userId ?? 'self'}`)
+        .channel(
+          `participant-join-request-${joinStatus.request_id ?? userId ?? 'self'}`,
+        )
         .on(
           'postgres_changes',
           {
@@ -189,10 +260,11 @@ export const PlayPage: React.FC = () => {
     };
   }, [joinStatus.status, joinStatus.request_id, loadJoinStatus]);
 
-  // Once accepted: reliable 2s polling loop (competition_state + get_live_question + get_my_result)
-  // Runs even if my_join_status did not include competition_id, and falls back to get_live_question
-  // so an already-started question is ALWAYS shown on the participant screen.
-  const effectiveCompId = joinStatus.competition_id || resolvedCompId || null;
+  // Once accepted: adaptive polling (6s + jitter when Realtime healthy; 2s + jitter when down)
+  // + immediate check on focus / online + jittered refresh on Realtime competition_state event.
+  // Players subscribe ONLY to their own competition_state row and Presence.
+  const effectiveCompId =
+    joinStatus.competition_id || resolvedCompId || openGame?.competition_id || null;
 
   useEffect(() => {
     if (joinStatus.status !== 'accepted' || !supabase) {
@@ -205,6 +277,9 @@ export const PlayPage: React.FC = () => {
     const participantName = joinStatus.name;
     let active = true;
     let pollInFlight = false;
+    let pollTimer: number | null = null;
+    let realtimeJitterTimer: number | null = null;
+    realtimeHealthyRef.current = false;
 
     const isBenignNoQuestionError = (message: string): boolean => {
       const lower = message.toLowerCase();
@@ -250,13 +325,14 @@ export const PlayPage: React.FC = () => {
           // Handled via consecutive poll failure tracking below
         }
 
-        // 2. Fetch live question via RPC whenever a question is open/closed/revealed,
-        // OR when waiting/not_started/no-row/state-error so an already-started question is never missed
+        // 2. Fetch live question via RPC when open/closed/revealed, or while waiting/no-row
         const shouldCheckLiveQuestion =
           !nextState ||
           !stateHasRow ||
           shouldFetchLiveQuestionForPhase(nextState.phase) ||
-          Boolean(nextState.current_round_question_id) ||
+          (Boolean(nextState.current_round_question_id) &&
+            (nextState.phase === 'waiting' ||
+              nextState.phase === 'not_started')) ||
           nextState.phase === 'waiting' ||
           nextState.phase === 'not_started';
 
@@ -304,8 +380,6 @@ export const PlayPage: React.FC = () => {
                 setSelectedOption(q.my_answer);
               }
 
-              // If competition_state was missing, errored, or lagged behind on waiting/not_started
-              // while get_live_question already returned an active question, show the question immediately!
               const promotedPhase =
                 qRes.inferredPhase === 'question_closed' ||
                 qRes.inferredPhase === 'answer_revealed'
@@ -322,11 +396,14 @@ export const PlayPage: React.FC = () => {
                   competition_id: nextState?.competition_id || compId || '',
                   phase: promotedPhase,
                   current_round_question_id:
-                    q.round_question_id || nextState?.current_round_question_id || null,
+                    q.round_question_id ||
+                    nextState?.current_round_question_id ||
+                    null,
                   leaderboard_view: nextState?.leaderboard_view ?? 'individual',
                   question_deadline:
                     q.question_deadline ?? nextState?.question_deadline ?? null,
-                  remaining_ms: q.remaining_ms ?? nextState?.remaining_ms ?? null,
+                  remaining_ms:
+                    q.remaining_ms ?? nextState?.remaining_ms ?? null,
                   is_paused: q.is_paused,
                   version: nextState?.version ?? null,
                   updated_at: nextState?.updated_at ?? '',
@@ -341,7 +418,8 @@ export const PlayPage: React.FC = () => {
             } else if (active) {
               if (
                 nextState &&
-                (nextState.phase === 'waiting' || nextState.phase === 'not_started')
+                (nextState.phase === 'waiting' ||
+                  nextState.phase === 'not_started')
               ) {
                 setLiveQuestion(null);
               }
@@ -352,7 +430,8 @@ export const PlayPage: React.FC = () => {
             const expectedWaitingState =
               stateHasRow &&
               nextState &&
-              (nextState.phase === 'waiting' || nextState.phase === 'not_started');
+              (nextState.phase === 'waiting' ||
+                nextState.phase === 'not_started');
 
             if (!expectedWaitingState || !isBenignNoQuestionError(msg)) {
               console.error('[QuizArena] Live question poll error:', msg);
@@ -385,7 +464,39 @@ export const PlayPage: React.FC = () => {
           }
         }
 
-        // 4. Periodically check my_join_status so removal is detected promptly
+        // 4. When phase is answer_revealed, leaderboard, or finished, fetch standing via get_my_standing()
+        if (
+          active &&
+          nextState &&
+          (nextState.phase === 'answer_revealed' ||
+            nextState.phase === 'leaderboard' ||
+            nextState.phase === 'finished')
+        ) {
+          const standingKey = `${nextState.phase}:${nextState.current_round_question_id ?? 'none'}:${nextState.version ?? ''}`;
+          if (lastFetchedStandingKeyRef.current !== standingKey) {
+            setLoadingStanding(true);
+            try {
+              const standing = await fetchMyStanding(
+                participantId || null,
+                participantName || null,
+              );
+              if (active) {
+                lastFetchedStandingKeyRef.current = standingKey;
+                if (standing) {
+                  setMyStanding(standing);
+                }
+              }
+            } catch (err) {
+              console.error('[QuizArena] Standing fetch error:', err);
+            } finally {
+              if (active) {
+                setLoadingStanding(false);
+              }
+            }
+          }
+        }
+
+        // 5. Check my_join_status so organiser removal is detected promptly
         if (active) {
           try {
             const latestStatus = await fetchMyJoinStatus();
@@ -414,6 +525,34 @@ export const PlayPage: React.FC = () => {
       }
     };
 
+    const scheduleNextPoll = () => {
+      if (!active) return;
+      if (pollTimer !== null) {
+        window.clearTimeout(pollTimer);
+      }
+      const delayMs = computePlayerPollDelayMs(realtimeHealthyRef.current);
+      pollTimer = window.setTimeout(() => {
+        if (!active) return;
+        void runPoll().finally(() => {
+          scheduleNextPoll();
+        });
+      }, delayMs);
+    };
+
+    const triggerJitteredPoll = () => {
+      if (!active) return;
+      if (realtimeJitterTimer !== null) {
+        window.clearTimeout(realtimeJitterTimer);
+      }
+      const jitterMs = computeJitterMs(500);
+      realtimeJitterTimer = window.setTimeout(() => {
+        realtimeJitterTimer = null;
+        if (active) {
+          void runPoll();
+        }
+      }, jitterMs);
+    };
+
     // Ensure Realtime WebSocket uses the signed-in participant's JWT before subscribing
     void client.auth
       .getSession()
@@ -426,9 +565,11 @@ export const PlayPage: React.FC = () => {
         // Ignore session lookup errors; polling loop runs regardless
       });
 
-    void runPoll();
+    void runPoll().finally(() => {
+      scheduleNextPoll();
+    });
 
-    // Realtime channels are an optional speed-up; the 2s poll loop drives the UI
+    // Subscribe ONLY to own competition_state row and Presence channel
     let stateChannel: ReturnType<typeof client.channel> | null = null;
     let presenceChannel: ReturnType<typeof client.channel> | null = null;
 
@@ -444,17 +585,22 @@ export const PlayPage: React.FC = () => {
             filter: `competition_id=eq.${compId}`,
           },
           () => {
-            void runPoll();
+            // Stagger fetches with 0..500ms jitter so many phones don't burst at once
+            triggerJitteredPoll();
           },
         )
         .subscribe((status) => {
           if (!active) return;
-          if (status === 'SUBSCRIBED') {
-            void runPoll();
+          const isHealthy = status === 'SUBSCRIBED';
+          realtimeHealthyRef.current = isHealthy;
+          if (isHealthy) {
+            triggerJitteredPoll();
           }
+          // Reschedule poll loop whenever Realtime health changes (6s healthy vs 2s down)
+          scheduleNextPoll();
         });
 
-      // Join shared competition Presence + Broadcast channel with participant_id & ready state
+      // Join shared competition Presence + Broadcast channel
       presenceChannel = client.channel(`competition:${compId}`, {
         config: {
           presence: {
@@ -467,10 +613,22 @@ export const PlayPage: React.FC = () => {
       });
       presenceChannelRef.current = presenceChannel;
 
+      const syncLobbyPresence = () => {
+        if (!active || !presenceChannel) return;
+        const presenceState = presenceChannel.presenceState() as Record<
+          string,
+          Array<Record<string, unknown>>
+        >;
+        const { onlineIds } = extractPresenceStatus(presenceState);
+        setPresencePlayerCount(Math.max(1, onlineIds.size));
+      };
+
       presenceChannel
+        .on('presence', { event: 'sync' }, syncLobbyPresence)
+        .on('presence', { event: 'join' }, syncLobbyPresence)
+        .on('presence', { event: 'leave' }, syncLobbyPresence)
         .on('broadcast', { event: 'countdown' }, (message) => {
           if (!active) return;
-          // Never allow a delayed countdown broadcast to cover an already-open question
           if (currentPhaseRef.current === 'question_open') return;
           const parsed = parseCountdownBroadcast(message);
           if (parsed) {
@@ -504,17 +662,18 @@ export const PlayPage: React.FC = () => {
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('focus', handleFocus);
     window.addEventListener('online', handleOnline);
-    const poll = window.setInterval(() => {
-      void runPoll();
-    }, 2000);
 
     return () => {
       active = false;
+      realtimeHealthyRef.current = false;
       presenceChannelRef.current = null;
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('online', handleOnline);
-      window.clearInterval(poll);
+      if (pollTimer !== null) window.clearTimeout(pollTimer);
+      if (realtimeJitterTimer !== null) {
+        window.clearTimeout(realtimeJitterTimer);
+      }
       if (stateChannel) void client.removeChannel(stateChannel);
       if (presenceChannel) void client.removeChannel(presenceChannel);
     };
@@ -602,18 +761,31 @@ export const PlayPage: React.FC = () => {
         name: '',
         faculty_id: null,
         faculty_name: '',
+        mode: null,
       });
       setWasAcceptedPreviously(false);
       setCompState(null);
       setLiveQuestion(null);
       setMyResult(null);
+      setMyStanding(null);
       setSelectedOption(null);
       setLockedAnswer(null);
       setTooLate(false);
+      lastFetchedRevealRqRef.current = null;
+      lastFetchedStandingKeyRef.current = null;
+      await loadOpenGame();
     } finally {
       setRestarting(false);
     }
   };
+
+  const displayCompetitionName =
+    joinStatus.competition_name || openGame?.name || 'Quiz Arena';
+
+  const lobbyPlayerCount = Math.max(
+    presencePlayerCount,
+    openGame?.player_count ?? 1,
+  );
 
   const renderContent = () => {
     if (booting) {
@@ -642,7 +814,7 @@ export const PlayPage: React.FC = () => {
               leftIcon={<RefreshCw className="h-4 w-4" />}
               onClick={() => {
                 setBooting(true);
-                void loadJoinStatus();
+                void loadJoinStatus(true);
               }}
               className="min-h-[56px]"
             >
@@ -653,19 +825,43 @@ export const PlayPage: React.FC = () => {
       );
     }
 
-    // 1. Join screen
+    // 1. Join screen (Game Mode default vs Team Code flow)
     if (joinStatus.status === 'none') {
+      if (useTeamCodeJoin) {
+        return (
+          <JoinView
+            initialCode={prefilledCode}
+            onJoined={async () => {
+              await loadJoinStatus(false);
+            }}
+            onBackToGame={
+              prefilledCode
+                ? undefined
+                : () => {
+                    setUseTeamCodeJoin(false);
+                    void loadOpenGame();
+                  }
+            }
+          />
+        );
+      }
+
       return (
-        <JoinView
-          initialCode={prefilledCode}
-          onJoined={async () => {
-            await loadJoinStatus();
+        <GameJoinView
+          openGame={openGame}
+          checkingGame={checkingGame}
+          onRefreshGame={async () => {
+            await loadOpenGame();
           }}
+          onJoined={async () => {
+            await loadJoinStatus(false);
+          }}
+          onSwitchToTeamCode={() => setUseTeamCodeJoin(true)}
         />
       );
     }
 
-    // 2. Waiting to be accepted — soft waiting animation
+    // 2. Waiting to be accepted (Team Mode only)
     if (joinStatus.status === 'pending') {
       return (
         <section
@@ -697,7 +893,9 @@ export const PlayPage: React.FC = () => {
             </p>
           </div>
 
-          {(joinStatus.name || joinStatus.faculty_name || joinStatus.competition_name) && (
+          {(joinStatus.name ||
+            joinStatus.faculty_name ||
+            joinStatus.competition_name) && (
             <div className="rounded-xl border border-border-subtle bg-canvas/75 px-4 py-3.5 text-sm">
               {joinStatus.competition_name && (
                 <p className="font-display font-semibold text-white">
@@ -744,7 +942,9 @@ export const PlayPage: React.FC = () => {
             </h1>
             <p className="text-sm leading-relaxed text-ink-secondary">
               {removed
-                ? 'You have been removed from this competition and cannot rejoin with the same code.'
+                ? isGameMode
+                  ? 'You were removed from this game and cannot rejoin.'
+                  : 'You have been removed from this competition and cannot rejoin with the same code.'
                 : 'The organiser declined your request to join. Check with them or try a different competition code.'}
             </p>
           </div>
@@ -766,8 +966,74 @@ export const PlayPage: React.FC = () => {
     }
 
     // Accepted participant: driven by competition_state.phase
-    // 4. Waiting room (not_started or waiting)
+    // 4. Waiting room / Lobby (not_started or waiting)
     if (currentPhase === 'not_started' || currentPhase === 'waiting') {
+      if (isGameMode) {
+        return (
+          <section
+            data-testid="game-lobby-screen"
+            className="arena-card w-full max-w-lg space-y-6 p-7 text-center sm:p-10"
+          >
+            <div className="relative mx-auto flex h-20 w-20 items-center justify-center">
+              <span
+                aria-hidden="true"
+                className="animate-soft-ring absolute inset-0 rounded-full border border-accent/45"
+              />
+              <span
+                aria-hidden="true"
+                className="animate-soft-ring absolute inset-2 rounded-full border border-accent/30"
+                style={{ animationDelay: '0.6s' }}
+              />
+              <div className="flex h-14 w-14 items-center justify-center rounded-full bg-accent-subtle text-accent-light">
+                <Sparkles className="h-7 w-7" aria-hidden="true" />
+              </div>
+            </div>
+
+            {displayCompetitionName && (
+              <p className="text-sm font-medium text-accent-light">
+                {displayCompetitionName}
+              </p>
+            )}
+
+            <div className="space-y-2.5">
+              <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                You&apos;re in, {joinStatus.name || 'Player'}! Waiting for the
+                game to start
+              </h1>
+              <p className="text-sm text-ink-secondary">
+                Keep this page open. The first question will appear right here.
+              </p>
+            </div>
+
+            <div
+              data-testid="game-lobby-player-count"
+              className="inline-flex items-center justify-center gap-2.5 rounded-xl border border-border-subtle bg-canvas/70 px-4 py-2.5 text-sm font-medium text-ink-primary tabular-nums"
+            >
+              <Users className="h-4 w-4 text-accent-light" aria-hidden="true" />
+              <span>
+                {lobbyPlayerCount}{' '}
+                {lobbyPlayerCount === 1 ? 'player' : 'players'} in the lobby
+              </span>
+            </div>
+
+            <div className="flex items-center justify-center gap-2 pt-1 text-sm">
+              <span
+                data-testid="connection-dot"
+                aria-hidden="true"
+                className={[
+                  'h-2.5 w-2.5 rounded-full',
+                  connected ? 'bg-emerald-400' : 'bg-red-500',
+                ].join(' ')}
+              />
+              <span className={connected ? 'text-emerald-300' : 'text-red-300'}>
+                {connected ? 'Connected' : 'Reconnecting...'}
+              </span>
+            </div>
+          </section>
+        );
+      }
+
+      // Team Mode waiting room (unchanged)
       return (
         <section
           data-testid="waiting-room-screen"
@@ -829,7 +1095,9 @@ export const PlayPage: React.FC = () => {
                   : 'bg-accent text-white shadow-[0_12px_28px_-8px_rgba(99,102,241,0.55)] hover:bg-accent-hover',
               ].join(' ')}
             >
-              {isReady && <Check className="h-5 w-5 shrink-0" aria-hidden="true" />}
+              {isReady && (
+                <Check className="h-5 w-5 shrink-0" aria-hidden="true" />
+              )}
               <span>
                 {isReady
                   ? 'Ready — waiting for the quiz to start'
@@ -860,7 +1128,7 @@ export const PlayPage: React.FC = () => {
       );
     }
 
-    // 5 & 6. Question open / Question closed
+    // 5 & 6. Question open / Question closed (unchanged)
     if (currentPhase === 'question_open' || currentPhase === 'question_closed') {
       if (loadingQuestion && !liveQuestion) {
         return (
@@ -903,7 +1171,7 @@ export const PlayPage: React.FC = () => {
       );
     }
 
-    // 7. Answer revealed
+    // 7. Answer revealed: keep existing green/red ResultView + add player standing card below
     if (currentPhase === 'answer_revealed') {
       if (loadingResult && !myResult) {
         return (
@@ -915,11 +1183,18 @@ export const PlayPage: React.FC = () => {
 
       if (myResult) {
         return (
-          <ResultView
-            result={myResult}
-            fallbackOptions={liveQuestion?.options ?? null}
-          />
+          <div className="mx-auto flex w-full max-w-xl flex-col gap-5">
+            <ResultView
+              result={myResult}
+              fallbackOptions={liveQuestion?.options ?? null}
+            />
+            {myStanding && <StandingCard standing={myStanding} />}
+          </div>
         );
+      }
+
+      if (myStanding) {
+        return <StandingCard standing={myStanding} title="Standings" />;
       }
 
       return (
@@ -931,8 +1206,79 @@ export const PlayPage: React.FC = () => {
       );
     }
 
-    // 8. Finished
+    // 8. Leaderboard phase: show StandingCard in Game Mode
+    if (currentPhase === 'leaderboard') {
+      if (isGameMode) {
+        if (loadingStanding && !myStanding) {
+          return (
+            <div className="flex flex-col items-center justify-center py-20">
+              <Spinner size="lg" label="Loading standings..." />
+            </div>
+          );
+        }
+        if (myStanding) {
+          return (
+            <StandingCard
+              standing={myStanding}
+              title="Leaderboard"
+              subtitle={displayCompetitionName}
+            />
+          );
+        }
+      }
+
+      return (
+        <section
+          data-testid="look-at-screen-view"
+          className="arena-card w-full max-w-lg space-y-5 p-8 text-center sm:p-12"
+        >
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-accent-subtle text-accent-light">
+            <Monitor className="h-8 w-8" aria-hidden="true" />
+          </div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+            Look at the big screen
+          </h1>
+          {joinStatus.competition_name && (
+            <p className="text-sm text-ink-secondary">
+              {joinStatus.competition_name}
+            </p>
+          )}
+        </section>
+      );
+    }
+
+    // 9. Finished
     if (currentPhase === 'finished') {
+      if (isGameMode) {
+        return (
+          <div
+            data-testid="participant-finished-screen"
+            className="mx-auto flex w-full max-w-xl flex-col gap-5"
+          >
+            <section className="arena-card space-y-4 p-7 text-center sm:p-9">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-400/20 text-amber-300 ring-1 ring-amber-400/50">
+                <Trophy className="h-8 w-8" aria-hidden="true" />
+              </div>
+              {displayCompetitionName && (
+                <p className="text-sm font-medium text-accent-light">
+                  {displayCompetitionName}
+                </p>
+              )}
+              <h1 className="font-display text-3xl font-bold tracking-tight text-white">
+                Thanks for playing!
+              </h1>
+              {joinStatus.name && (
+                <p className="text-sm text-ink-secondary">{joinStatus.name}</p>
+              )}
+            </section>
+
+            {myStanding && (
+              <StandingCard standing={myStanding} title="Final standings" />
+            )}
+          </div>
+        );
+      }
+
       return (
         <section
           data-testid="participant-finished-screen"
@@ -957,7 +1303,32 @@ export const PlayPage: React.FC = () => {
       );
     }
 
-    // 9. Stats, leaderboard, and any other phase between questions
+    // 10. Between questions (stats or other transitional phases)
+    if (isGameMode) {
+      return (
+        <section
+          data-testid="game-get-ready-screen"
+          className="arena-card w-full max-w-lg space-y-5 p-8 text-center sm:p-12"
+        >
+          <div className="relative mx-auto flex h-20 w-20 items-center justify-center">
+            <span
+              aria-hidden="true"
+              className="animate-soft-ring absolute inset-0 rounded-full border border-accent/45"
+            />
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-accent-subtle text-accent-light">
+              <Sparkles className="h-7 w-7" aria-hidden="true" />
+            </div>
+          </div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+            Get ready...
+          </h1>
+          <p className="text-sm text-ink-secondary">
+            The next question is coming up.
+          </p>
+        </section>
+      );
+    }
+
     return (
       <section
         data-testid="look-at-screen-view"
@@ -982,11 +1353,11 @@ export const PlayPage: React.FC = () => {
     <main className="flex min-h-screen flex-col text-ink-primary">
       <header className="flex h-16 items-center justify-between gap-4 border-b border-border-subtle/70 px-5 sm:px-8">
         <span className="truncate font-display text-base font-semibold tracking-tight text-white">
-          {joinStatus.competition_name || 'Interfaculty Quiz Arena'}
+          {displayCompetitionName}
         </span>
 
         {joinStatus.status === 'accepted' && joinStatus.name && (
-          <div className="flex items-center gap-2 text-sm text-ink-secondary truncate shrink-0 max-w-[45%]">
+          <div className="flex max-w-[45%] shrink-0 items-center gap-2 truncate text-sm text-ink-secondary">
             <span
               aria-hidden="true"
               className={[

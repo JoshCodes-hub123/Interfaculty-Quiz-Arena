@@ -145,7 +145,9 @@ export const CompetitionProvider: React.FC<{ children: React.ReactNode }> = ({
   const stepsDone = useMemo<StepCompletion>(
     () => ({
       competition: Boolean(
-        snapshot.competition && snapshot.faculties.length > 0,
+        snapshot.competition &&
+          (snapshot.competition.mode === 'game' ||
+            snapshot.faculties.length > 0),
       ),
       questions: snapshot.questions.length > 0,
       participants: snapshot.participants.length > 0,

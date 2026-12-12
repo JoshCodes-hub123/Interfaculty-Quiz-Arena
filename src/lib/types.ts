@@ -14,6 +14,8 @@ export type CompetitionPhase =
 
 export type LeaderboardView = 'individual' | 'faculty';
 
+export type CompetitionMode = 'game' | 'teams';
+
 export interface CompetitionStateRow {
   competition_id: string;
   phase: CompetitionPhase;
@@ -31,7 +33,37 @@ export interface Competition {
   name: string;
   join_code: string;
   status: string | null;
+  mode: CompetitionMode;
+  joining_open: boolean;
+  auto_play: boolean;
+  reveal_seconds: number;
+  leaderboard_seconds: number;
   created_at: string;
+}
+
+export interface OpenGameInfo {
+  competition_id: string;
+  name: string;
+  joinable: boolean;
+  joining_open: boolean;
+  player_count: number | null;
+}
+
+export interface MyStandingTopEntry {
+  rank: number;
+  participant_id: string;
+  name: string;
+  marks: number;
+  is_me: boolean;
+}
+
+export interface MyStandingData {
+  rank: number | null;
+  total_players: number;
+  marks: number;
+  participant_id: string | null;
+  name: string;
+  top5: MyStandingTopEntry[];
 }
 
 export interface Faculty {
@@ -125,6 +157,7 @@ export interface ParticipantJoinStatus {
   name: string;
   faculty_id: string | null;
   faculty_name: string;
+  mode?: CompetitionMode | null;
 }
 
 export interface LiveQuestionData {

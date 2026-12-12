@@ -15,6 +15,9 @@ export { ErrorBoundary } from './ErrorBoundary';
 export { Modal } from './Modal';
 export type { ModalProps } from './Modal';
 
+export { QrCodeCard } from './QrCodeCard';
+export type { QrCodeCardProps } from './QrCodeCard';
+
 export { Spinner } from './Spinner';
 export type { SpinnerProps } from './Spinner';
 

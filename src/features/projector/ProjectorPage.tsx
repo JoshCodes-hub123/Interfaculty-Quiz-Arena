@@ -3,13 +3,12 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import { CountdownOverlay, Spinner } from '../../components';
 import {
-  playCountdownTick,
-  playPodiumFanfare,
-  playRevealChime,
-  unlockProjectorAudio,
-} from '../../lib/projectorAudio';
+  computeRankChanges,
+  type RankChangeInfo,
+} from '../../lib/gameModeLogic';
 import {
   fetchProjectorSnapshot,
+  type ProjectorLeaderboardCache,
   type ProjectorSnapshot,
 } from '../../lib/liveAdminService';
 import {
@@ -17,7 +16,14 @@ import {
   parseCountdownBroadcast,
   type CountdownBroadcastPayload,
 } from '../../lib/liveQuizLogic';
+import {
+  playCountdownTick,
+  playPodiumFanfare,
+  playRevealChime,
+  unlockProjectorAudio,
+} from '../../lib/projectorAudio';
 import { supabase, syncRealtimeAuth } from '../../lib/supabase';
+import type { IndividualLeaderboardRow } from '../../lib/types';
 import {
   useServerCountdown,
   useServerTimeOffset,
@@ -37,6 +43,9 @@ export const ProjectorPage: React.FC = () => {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
   const [readyIds, setReadyIds] = useState<Set<string>>(new Set());
+  const [rankChanges, setRankChanges] = useState<Map<string, RankChangeInfo>>(
+    () => new Map(),
+  );
   const [countdownOverlay, setCountdownOverlay] =
     useState<CountdownBroadcastPayload | null>(null);
 
@@ -45,15 +54,55 @@ export const ProjectorPage: React.FC = () => {
   const currentPhaseRef = useRef<string>('not_started');
   const lastSoundTickKeyRef = useRef<string | null>(null);
   const lastSoundPhaseKeyRef = useRef<string | null>(null);
+  const leaderboardCacheRef = useRef<ProjectorLeaderboardCache | null>(null);
+  const lastLeaderboardKeyRef = useRef<string | null>(null);
+  const lastLeaderboardRowsRef = useRef<IndividualLeaderboardRow[]>([]);
 
   const refreshProjector = useCallback(async () => {
     if (pollInFlightRef.current) return;
     pollInFlightRef.current = true;
     try {
-      const next = await fetchProjectorSnapshot();
+      // Pass cached leaderboard so leaderboard views are only queried on phase/question changes
+      const next = await fetchProjectorSnapshot(leaderboardCacheRef.current);
       consecutiveFailuresRef.current = 0;
       const nextPhase = next?.state?.phase ?? 'not_started';
       currentPhaseRef.current = nextPhase;
+
+      if (next?.leaderboardCacheKey) {
+        const isNewLeaderboardKey =
+          next.leaderboardCacheKey !== lastLeaderboardKeyRef.current;
+
+        if (isNewLeaderboardKey) {
+          if (
+            nextPhase === 'leaderboard' &&
+            lastLeaderboardRowsRef.current.length > 0
+          ) {
+            const prevPositions = new Map<string, number>(
+              lastLeaderboardRowsRef.current.map((r) => [
+                r.participant_id,
+                r.position,
+              ]),
+            );
+            setRankChanges(
+              computeRankChanges(next.individualLeaderboard, prevPositions),
+            );
+          } else if (nextPhase === 'leaderboard') {
+            setRankChanges(new Map());
+          }
+
+          if (nextPhase === 'leaderboard') {
+            lastLeaderboardRowsRef.current = next.individualLeaderboard;
+          }
+          lastLeaderboardKeyRef.current = next.leaderboardCacheKey;
+        }
+
+        leaderboardCacheRef.current = {
+          key: next.leaderboardCacheKey,
+          individual: next.individualLeaderboard,
+          faculty: next.facultyLeaderboard,
+        };
+      }
+
       if (nextPhase === 'question_open') {
         setCountdownOverlay(null);
       }
@@ -239,6 +288,7 @@ export const ProjectorPage: React.FC = () => {
   const state = snapshot?.state ?? null;
   const phase = state?.phase ?? 'not_started';
   currentPhaseRef.current = phase;
+  const isGameMode = snapshot?.competition?.mode === 'game';
 
   // Auto-dismiss countdown overlay once question opens
   useEffect(() => {
@@ -338,7 +388,7 @@ export const ProjectorPage: React.FC = () => {
             Ready for the quiz
           </h1>
           <p className="mt-4 text-xl text-ink-secondary">
-            Create a competition to display it on the big screen.
+            Create a game or competition to display it on the big screen.
           </p>
         </div>
       );
@@ -381,6 +431,7 @@ export const ProjectorPage: React.FC = () => {
           totalQuestions={totalQuestions}
           breakdown={snapshot.revealBreakdown}
           optionStats={snapshot.optionStats}
+          isGameMode={isGameMode}
         />
       );
     }
@@ -403,6 +454,10 @@ export const ProjectorPage: React.FC = () => {
           view={state?.leaderboard_view ?? 'individual'}
           individualRows={snapshot.individualLeaderboard}
           facultyRows={snapshot.facultyLeaderboard}
+          isGameMode={isGameMode}
+          questionNumber={questionNumber}
+          totalQuestions={totalQuestions}
+          rankChanges={rankChanges}
         />
       );
     }
@@ -413,6 +468,7 @@ export const ProjectorPage: React.FC = () => {
           competitionName={snapshot.competition.name}
           facultyRows={snapshot.facultyLeaderboard}
           individualRows={snapshot.individualLeaderboard}
+          isGameMode={isGameMode}
         />
       );
     }
@@ -434,19 +490,25 @@ export const ProjectorPage: React.FC = () => {
           {snapshot?.competition?.name || 'Interfaculty Quiz Arena'}
         </span>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex shrink-0 items-center gap-2.5">
           <button
             type="button"
             data-testid="projector-sound-toggle"
             onClick={handleToggleMute}
             aria-pressed={!isMuted}
             aria-label={isMuted ? 'Turn sound on' : 'Mute sound'}
-            className="inline-flex h-9 items-center gap-2 rounded-xl border border-border-subtle bg-surface/80 px-3.5 text-xs font-medium text-ink-secondary transition-colors duration-200 hover:bg-surface-elevated hover:text-ink-primary cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl border border-border-subtle bg-surface/80 px-3.5 text-xs font-medium text-ink-secondary transition-colors duration-200 hover:bg-surface-elevated hover:text-ink-primary"
           >
             {isMuted ? (
-              <VolumeX className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+              <VolumeX
+                className="h-3.5 w-3.5 text-ink-muted"
+                aria-hidden="true"
+              />
             ) : (
-              <Volume2 className="h-3.5 w-3.5 text-accent-light" aria-hidden="true" />
+              <Volume2
+                className="h-3.5 w-3.5 text-accent-light"
+                aria-hidden="true"
+              />
             )}
             <span>{isMuted ? 'Muted' : 'Sound on'}</span>
           </button>
@@ -455,7 +517,7 @@ export const ProjectorPage: React.FC = () => {
             type="button"
             onClick={() => void toggleFullscreen()}
             aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
-            className="inline-flex h-9 items-center gap-2 rounded-xl border border-border-subtle bg-surface/80 px-3.5 text-xs font-medium text-ink-secondary transition-colors duration-200 hover:bg-surface-elevated hover:text-ink-primary cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl border border-border-subtle bg-surface/80 px-3.5 text-xs font-medium text-ink-secondary transition-colors duration-200 hover:bg-surface-elevated hover:text-ink-primary"
           >
             {isFullscreen ? (
               <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />

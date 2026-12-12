@@ -296,6 +296,10 @@ export function parseJoinStatusResponse(raw: unknown): ParticipantJoinStatus {
     status = 'accepted';
   }
 
+  const rawMode = asString(rec.mode ?? rec.competition_mode).trim().toLowerCase();
+  const mode =
+    rawMode === 'game' ? 'game' : rawMode === 'teams' ? 'teams' : null;
+
   return {
     status,
     request_id: asNullableString(rec.request_id ?? rec.id),
@@ -305,6 +309,7 @@ export function parseJoinStatusResponse(raw: unknown): ParticipantJoinStatus {
     name: asString(rec.name ?? rec.participant_name ?? rec.full_name),
     faculty_id: asNullableString(rec.faculty_id),
     faculty_name: asString(rec.faculty_name ?? rec.faculty),
+    ...(mode ? { mode } : {}),
   };
 }
 

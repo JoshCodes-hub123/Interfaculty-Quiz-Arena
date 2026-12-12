@@ -55,7 +55,8 @@ export const ORGANISER_STEPS: StepNavItem[] = [
 
 export const AdminLayout: React.FC = () => {
   const { user, signOut } = useAdmin();
-  const { stepsDone, pendingRequests } = useCompetition();
+  const { competition, stepsDone, pendingRequests } = useCompetition();
+  const isGameMode = competition?.mode === 'game';
   const toast = useToast();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -79,8 +80,12 @@ export const AdminLayout: React.FC = () => {
       {ORGANISER_STEPS.map((step) => {
         const done = stepsDone[step.key];
         const Icon = step.icon;
+        const stepLabel =
+          step.key === 'participants' && isGameMode ? 'Players' : step.label;
         const waitingCount =
-          step.key === 'participants' ? pendingRequests.length : 0;
+          step.key === 'participants' && !isGameMode
+            ? pendingRequests.length
+            : 0;
 
         return (
           <NavLink
@@ -109,7 +114,7 @@ export const AdminLayout: React.FC = () => {
                     ].join(' ')}
                     aria-hidden="true"
                   />
-                  <span className="truncate">{step.label}</span>
+                  <span className="truncate">{stepLabel}</span>
                 </span>
 
                 <span className="flex items-center gap-2 shrink-0">

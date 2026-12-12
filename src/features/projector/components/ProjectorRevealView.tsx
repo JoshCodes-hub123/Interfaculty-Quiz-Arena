@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { Check, X } from 'lucide-react';
+import { Check, Minus, X } from 'lucide-react';
 import type { OptionStatItem, RevealBreakdown } from '../../../lib/types';
 
 export interface ProjectorRevealViewProps {
@@ -9,6 +9,7 @@ export interface ProjectorRevealViewProps {
   totalQuestions: number;
   breakdown: RevealBreakdown;
   optionStats: OptionStatItem[];
+  isGameMode?: boolean;
 }
 
 export const ProjectorRevealView: React.FC<ProjectorRevealViewProps> = ({
@@ -17,7 +18,12 @@ export const ProjectorRevealView: React.FC<ProjectorRevealViewProps> = ({
   totalQuestions,
   breakdown,
   optionStats,
+  isGameMode = false,
 }) => {
+  const totalPlayers =
+    breakdown.correctCount + breakdown.wrongCount + breakdown.noAnswerCount;
+  const hideIndividualChipsInGame = isGameMode && totalPlayers > 40;
+
   return (
     <div
       data-testid="projector-reveal-view"
@@ -29,7 +35,7 @@ export const ProjectorRevealView: React.FC<ProjectorRevealViewProps> = ({
           <p className="font-display text-lg font-medium text-ink-secondary tabular-nums">
             Question {questionNumber} of {totalQuestions}
           </p>
-          <p className="mt-1 font-display text-2xl font-semibold leading-snug text-white line-clamp-2">
+          <p className="mt-1 line-clamp-2 font-display text-2xl font-semibold leading-snug text-white">
             {questionText}
           </p>
         </div>
@@ -149,96 +155,166 @@ export const ProjectorRevealView: React.FC<ProjectorRevealViewProps> = ({
         </section>
       )}
 
-      {/* Participant rows sliding in one by one: GREEN with tick for correct, RED with cross for wrong */}
-      <section className="space-y-5">
-        {breakdown.answeredRows.length > 0 && (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {/* Game Mode compact player chips (<= 40 players) — hidden when > 40 players */}
+      {isGameMode ? (
+        !hideIndividualChipsInGame &&
+        (breakdown.answeredRows.length > 0 ||
+          breakdown.noAnswerRows.length > 0) && (
+          <section
+            aria-label="Player results"
+            data-testid="projector-game-reveal-chips"
+            className="flex flex-wrap gap-2.5 pt-1"
+          >
             {breakdown.answeredRows.map((row, idx) => (
               <motion.div
                 key={row.participant_id}
-                initial={{ opacity: 0, x: -18 }}
-                animate={{ opacity: 1, x: 0 }}
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
                 transition={{
-                  delay: Math.min(idx * 0.055, 0.9),
-                  duration: 0.25,
+                  delay: Math.min(idx * 0.025, 0.55),
+                  duration: 0.2,
                   ease: [0.16, 1, 0.3, 1],
                 }}
                 data-testid={
-                  row.is_correct ? 'reveal-row-correct' : 'reveal-row-wrong'
+                  row.is_correct ? 'reveal-chip-correct' : 'reveal-chip-wrong'
                 }
                 className={[
-                  'flex items-center justify-between gap-4 rounded-2xl border px-5 py-4',
+                  'inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-base font-semibold',
                   row.is_correct
-                    ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-100'
-                    : 'border-red-400/40 bg-red-500/15 text-red-100',
+                    ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-100'
+                    : 'border-red-400/45 bg-red-500/15 text-red-100',
                 ].join(' ')}
               >
-                <div className="min-w-0">
-                  <p className="truncate font-display text-lg font-bold text-white">
-                    {row.name}
-                  </p>
-                  <p className="truncate text-sm text-white/75">
-                    {row.faculty_name}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <span className="font-display text-xl font-bold tabular-nums">
-                    {row.chosen_option}
-                  </span>
-                  <span
-                    aria-label={row.is_correct ? 'Correct' : 'Wrong'}
-                    className={[
-                      'flex h-8 w-8 items-center justify-center rounded-lg',
-                      row.is_correct
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-red-500 text-white',
-                    ].join(' ')}
-                  >
-                    {row.is_correct ? (
-                      <Check className="h-5 w-5" aria-hidden="true" />
-                    ) : (
-                      <X className="h-5 w-5" aria-hidden="true" />
-                    )}
-                  </span>
-                </div>
+                <span
+                  aria-label={row.is_correct ? 'Correct' : 'Wrong'}
+                  className={[
+                    'flex h-5 w-5 shrink-0 items-center justify-center rounded-md',
+                    row.is_correct
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'bg-red-500 text-white',
+                  ].join(' ')}
+                >
+                  {row.is_correct ? (
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </span>
+                <span className="max-w-[14rem] truncate text-white">
+                  {row.name}
+                </span>
               </motion.div>
             ))}
-          </div>
-        )}
 
-        {/* Separate grey group for No answer */}
-        {breakdown.noAnswerRows.length > 0 && (
-          <div
-            data-testid="reveal-no-answer-group"
-            className="arena-card p-5 sm:p-6"
-          >
-            <h2 className="font-display text-base font-semibold text-ink-secondary tabular-nums">
-              No answer ({breakdown.noAnswerRows.length})
-            </h2>
-            <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {breakdown.noAnswerRows.map((row) => (
-                <div
+            {breakdown.noAnswerRows.map((row) => (
+              <div
+                key={row.participant_id}
+                data-testid="reveal-chip-no-answer"
+                className="inline-flex items-center gap-2 rounded-xl border border-border-subtle bg-surface/85 px-3.5 py-2 text-base font-medium text-ink-secondary"
+              >
+                <span
+                  aria-label="No answer"
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-canvas text-ink-muted"
+                >
+                  <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+                <span className="max-w-[14rem] truncate">{row.name}</span>
+              </div>
+            ))}
+          </section>
+        )
+      ) : (
+        /* Team Mode rows (unchanged) */
+        <section className="space-y-5">
+          {breakdown.answeredRows.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {breakdown.answeredRows.map((row, idx) => (
+                <motion.div
                   key={row.participant_id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-canvas/70 px-4 py-3 text-ink-secondary"
+                  initial={{ opacity: 0, x: -18 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{
+                    delay: Math.min(idx * 0.055, 0.9),
+                    duration: 0.25,
+                    ease: [0.16, 1, 0.3, 1],
+                  }}
+                  data-testid={
+                    row.is_correct ? 'reveal-row-correct' : 'reveal-row-wrong'
+                  }
+                  className={[
+                    'flex items-center justify-between gap-4 rounded-2xl border px-5 py-4',
+                    row.is_correct
+                      ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-100'
+                      : 'border-red-400/40 bg-red-500/15 text-red-100',
+                  ].join(' ')}
                 >
                   <div className="min-w-0">
-                    <p className="truncate text-base font-semibold text-ink-primary">
+                    <p className="truncate font-display text-lg font-bold text-white">
                       {row.name}
                     </p>
-                    <p className="truncate text-xs text-ink-muted">
+                    <p className="truncate text-sm text-white/75">
                       {row.faculty_name}
                     </p>
                   </div>
-                  <span className="text-sm font-medium text-ink-muted shrink-0">
-                    —
-                  </span>
-                </div>
+
+                  <div className="flex shrink-0 items-center gap-2.5">
+                    <span className="font-display text-xl font-bold tabular-nums">
+                      {row.chosen_option}
+                    </span>
+                    <span
+                      aria-label={row.is_correct ? 'Correct' : 'Wrong'}
+                      className={[
+                        'flex h-8 w-8 items-center justify-center rounded-lg',
+                        row.is_correct
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-red-500 text-white',
+                      ].join(' ')}
+                    >
+                      {row.is_correct ? (
+                        <Check className="h-5 w-5" aria-hidden="true" />
+                      ) : (
+                        <X className="h-5 w-5" aria-hidden="true" />
+                      )}
+                    </span>
+                  </div>
+                </motion.div>
               ))}
             </div>
-          </div>
-        )}
-      </section>
+          )}
+
+          {/* Separate grey group for No answer */}
+          {breakdown.noAnswerRows.length > 0 && (
+            <div
+              data-testid="reveal-no-answer-group"
+              className="arena-card p-5 sm:p-6"
+            >
+              <h2 className="font-display text-base font-semibold text-ink-secondary tabular-nums">
+                No answer ({breakdown.noAnswerRows.length})
+              </h2>
+              <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {breakdown.noAnswerRows.map((row) => (
+                  <div
+                    key={row.participant_id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-canvas/70 px-4 py-3 text-ink-secondary"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-base font-semibold text-ink-primary">
+                        {row.name}
+                      </p>
+                      <p className="truncate text-xs text-ink-muted">
+                        {row.faculty_name}
+                      </p>
+                    </div>
+                    <span className="shrink-0 text-sm font-medium text-ink-muted">
+                      —
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };

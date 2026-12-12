@@ -6,9 +6,14 @@ import type { JoinInfo } from '../../../lib/types';
 export interface JoinViewProps {
   initialCode: string;
   onJoined: () => Promise<void>;
+  onBackToGame?: () => void;
 }
 
-export const JoinView: React.FC<JoinViewProps> = ({ initialCode, onJoined }) => {
+export const JoinView: React.FC<JoinViewProps> = ({
+  initialCode,
+  onJoined,
+  onBackToGame,
+}) => {
   const [code, setCode] = useState(initialCode.trim().toUpperCase());
   const [joinInfo, setJoinInfo] = useState<JoinInfo | null>(null);
   const [lookingUp, setLookingUp] = useState(false);
@@ -237,6 +242,18 @@ export const JoinView: React.FC<JoinViewProps> = ({ initialCode, onJoined }) => 
             )}
           </div>
         </form>
+      )}
+
+      {onBackToGame && (
+        <div className="border-t border-border-subtle pt-4 text-center">
+          <button
+            type="button"
+            onClick={onBackToGame}
+            className="text-sm font-medium text-ink-secondary transition-colors hover:text-white cursor-pointer"
+          >
+            Back to open game
+          </button>
+        </div>
       )}
     </section>
   );

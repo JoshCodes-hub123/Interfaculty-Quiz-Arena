@@ -20,13 +20,17 @@ export const DashboardPage: React.FC = () => {
     refresh,
   } = useCompetition();
 
+  const isGameMode = competition?.mode === 'game';
+
   const steps = [
     {
       number: 1,
       title: 'Competition',
       description: competition
-        ? `${competition.name} · ${faculties.length} ${faculties.length === 1 ? 'faculty' : 'faculties'} · Code ${competition.join_code}`
-        : 'Create your competition and list the faculties.',
+        ? isGameMode
+          ? `${competition.name} · Live game`
+          : `${competition.name} · ${faculties.length} ${faculties.length === 1 ? 'faculty' : 'faculties'} · Code ${competition.join_code}`
+        : 'Create a live game or a team competition.',
       to: '/admin/competition',
       done: stepsDone.competition,
     },
@@ -36,15 +40,18 @@ export const DashboardPage: React.FC = () => {
       description:
         questions.length > 0
           ? `${questions.length} ${questions.length === 1 ? 'question' : 'questions'} saved`
-          : 'Paste your questions or drop a file.',
+          : 'Paste your questions, upload a file, or scan a photo.',
       to: '/admin/questions',
       done: stepsDone.questions,
     },
     {
       number: 3,
-      title: 'Participants',
-      description:
-        participants.length > 0 || pendingRequests.length > 0
+      title: isGameMode ? 'Players' : 'Participants',
+      description: isGameMode
+        ? participants.length > 0
+          ? `${participants.length} ${participants.length === 1 ? 'player' : 'players'} joined`
+          : 'See players as they join with their name.'
+        : participants.length > 0 || pendingRequests.length > 0
           ? `${participants.length} in the competition${pendingRequests.length > 0 ? ` · ${pendingRequests.length} waiting` : ''}`
           : 'Accept contestants as they join with your code.',
       to: '/admin/participants',
@@ -56,7 +63,7 @@ export const DashboardPage: React.FC = () => {
       description:
         mainRoundQuestionCount > 0
           ? `${mainRoundQuestionCount} ${mainRoundQuestionCount === 1 ? 'question' : 'questions'} ready for live play`
-          : 'Choose how many questions and seconds per question.',
+          : 'Choose how many questions and timing settings.',
       to: '/admin/go-live',
       done: stepsDone.goLive,
     },
@@ -68,7 +75,9 @@ export const DashboardPage: React.FC = () => {
     : !stepsDone.questions
       ? 'Continue to Questions'
       : !stepsDone.participants
-        ? 'Continue to Participants'
+        ? isGameMode
+          ? 'Continue to Players'
+          : 'Continue to Participants'
         : 'Go live';
 
   if (loading) {

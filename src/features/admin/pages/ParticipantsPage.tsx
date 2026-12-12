@@ -6,6 +6,7 @@ import {
   acceptJoinRequest,
   rejectJoinRequest,
   removeParticipant,
+  updateCompetitionSettings,
 } from '../../../lib/competitionService';
 import { supabase } from '../../../lib/supabase';
 import type { Participant } from '../../../lib/types';
@@ -39,6 +40,7 @@ export const ParticipantsPage: React.FC = () => {
     pendingRequests,
     participants,
     loading,
+    refresh,
     refreshWaitingAndParticipants,
   } = useCompetition();
   const toast = useToast();
@@ -52,6 +54,9 @@ export const ParticipantsPage: React.FC = () => {
     useState<Participant | null>(null);
   const [removingBusy, setRemovingBusy] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [togglingJoining, setTogglingJoining] = useState(false);
+
+  const isGameMode = competition?.mode === 'game';
 
   const facultyNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -258,14 +263,39 @@ export const ParticipantsPage: React.FC = () => {
       await removeParticipant(removingParticipant);
       setRemovingParticipant(null);
       await refreshWaitingAndParticipants();
-      toast.info('Participant removed');
+      toast.info(isGameMode ? 'Player removed' : 'Participant removed');
     } catch (err) {
       toast.error(
-        'Could not remove participant',
+        isGameMode ? 'Could not remove player' : 'Could not remove participant',
         err instanceof Error ? err.message : 'Please try again.',
       );
     } finally {
       setRemovingBusy(false);
+    }
+  };
+
+  const handleToggleJoiningOpen = async () => {
+    if (!competition || togglingJoining) return;
+    const nextOpen = !competition.joining_open;
+    setTogglingJoining(true);
+    try {
+      await updateCompetitionSettings(competition.id, {
+        joining_open: nextOpen,
+      });
+      await refresh();
+      toast.info(
+        nextOpen ? 'New players can join' : 'New players paused',
+        nextOpen
+          ? 'Anyone with the address can now enter their name.'
+          : 'People already in the game can keep playing.',
+      );
+    } catch (err) {
+      toast.error(
+        'Could not update setting',
+        err instanceof Error ? err.message : 'Please try again.',
+      );
+    } finally {
+      setTogglingJoining(false);
     }
   };
 
@@ -308,6 +338,166 @@ export const ParticipantsPage: React.FC = () => {
             </Link>
           </div>
         </section>
+      </div>
+    );
+  }
+
+  if (isGameMode) {
+    const onlineCount = participants.filter(
+      (p) => onlineIds.has(p.id) || Boolean(p.user_id && onlineIds.has(p.user_id)),
+    ).length;
+
+    return (
+      <div className="space-y-8">
+        <div className="arena-card flex flex-col gap-6 p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
+          <div>
+            <h1 className="font-display text-3xl font-bold tracking-tight text-ink-primary">
+              Players
+            </h1>
+            <p
+              data-testid="players-total-count"
+              className="mt-1.5 text-sm text-ink-secondary tabular-nums"
+            >
+              {participants.length}{' '}
+              {participants.length === 1 ? 'player' : 'players'} joined
+              {onlineCount > 0 ? ` · ${onlineCount} online now` : ''}
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-border-subtle bg-canvas/80 px-4 py-3 sm:justify-end">
+            <div>
+              <p className="text-sm font-medium text-ink-primary">
+                Allow new players
+              </p>
+              <p className="text-xs text-ink-muted">
+                {competition.joining_open
+                  ? 'Joining is open'
+                  : 'Joining is closed'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={competition.joining_open}
+              aria-label="Allow new players"
+              data-testid="allow-new-players-switch"
+              disabled={togglingJoining}
+              onClick={() => void handleToggleJoiningOpen()}
+              className={[
+                'relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer disabled:opacity-50',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas',
+                competition.joining_open ? 'bg-accent' : 'bg-surface-elevated border border-border-strong',
+              ].join(' ')}
+            >
+              <span
+                aria-hidden="true"
+                className={[
+                  'inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform duration-200',
+                  competition.joining_open ? 'translate-x-6' : 'translate-x-1',
+                ].join(' ')}
+              />
+            </button>
+          </div>
+        </div>
+
+        <section aria-labelledby="joined-players-heading" className="space-y-4">
+          <h2
+            id="joined-players-heading"
+            className="font-display text-lg font-semibold text-ink-primary tabular-nums"
+          >
+            Joined players ({participants.length})
+          </h2>
+
+          {participants.length === 0 ? (
+            <div className="arena-card flex flex-col items-center justify-center px-6 py-16 text-center">
+              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-elevated text-ink-muted">
+                <Users className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <p className="text-base font-medium text-ink-primary">
+                No players have joined yet
+              </p>
+              <p className="mt-1.5 max-w-sm text-sm text-ink-secondary">
+                Share the game address or open the projector lobby so players can
+                enter their name.
+              </p>
+            </div>
+          ) : (
+            <ul className="arena-card divide-y divide-border-subtle overflow-hidden">
+              {participants.map((member) => {
+                const isOnline =
+                  onlineIds.has(member.id) ||
+                  Boolean(member.user_id && onlineIds.has(member.user_id));
+
+                return (
+                  <li
+                    key={member.id}
+                    data-testid="game-player-row"
+                    className="flex items-center justify-between gap-4 px-5 py-3.5 transition-colors duration-200 hover:bg-surface-elevated/40 sm:px-6"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span
+                        title={isOnline ? 'Online' : 'Offline'}
+                        aria-label={isOnline ? 'Online' : 'Offline'}
+                        className={[
+                          'h-2.5 w-2.5 shrink-0 rounded-full',
+                          isOnline ? 'bg-emerald-400' : 'bg-border-strong',
+                        ].join(' ')}
+                      />
+                      <span className="truncate text-sm font-medium text-ink-primary sm:text-base">
+                        {member.name}
+                      </span>
+                    </div>
+
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Remove ${member.name}`}
+                      leftIcon={<Trash2 className="h-3.5 w-3.5" />}
+                      onClick={() => setRemovingParticipant(member)}
+                      className="text-ink-muted hover:text-red-400 shrink-0"
+                    >
+                      Remove
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {/* Confirm Remove Player Modal */}
+        <Modal
+          open={removingParticipant !== null}
+          onClose={removingBusy ? () => {} : () => setRemovingParticipant(null)}
+          title="Remove player?"
+          size="sm"
+          footer={
+            <>
+              <Button
+                variant="ghost"
+                onClick={() => setRemovingParticipant(null)}
+                disabled={removingBusy}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                loading={removingBusy}
+                onClick={() => void handleConfirmRemove()}
+              >
+                {removingBusy ? 'Removing...' : 'Remove'}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm leading-relaxed text-ink-secondary">
+            Are you sure you want to remove{' '}
+            <span className="font-semibold text-ink-primary">
+              {removingParticipant?.name}
+            </span>{' '}
+            from this game? They will not be able to rejoin with the same phone.
+          </p>
+        </Modal>
       </div>
     );
   }

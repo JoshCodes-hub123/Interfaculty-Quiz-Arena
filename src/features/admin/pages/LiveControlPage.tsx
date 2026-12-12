@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   BarChart3,
@@ -12,6 +12,7 @@ import {
   Pause,
   Play,
   Radio,
+  SkipForward,
   Square,
   Trophy,
   Users,
@@ -24,7 +25,11 @@ import {
   Spinner,
   useToast,
 } from '../../../components';
-import { OPTION_THEMES } from '../../../lib/optionColors';
+import { updateCompetitionSettings } from '../../../lib/competitionService';
+import {
+  computeDirectorPlan,
+  isIgnorableDirectorError,
+} from '../../../lib/gameModeLogic';
 import {
   adminCloseQuestion,
   adminPause,
@@ -43,13 +48,14 @@ import {
   getPhaseLabel,
   type CountdownBroadcastPayload,
 } from '../../../lib/liveQuizLogic';
+import { OPTION_THEMES } from '../../../lib/optionColors';
 import { supabase } from '../../../lib/supabase';
+import { computeRemainingMs } from '../../../lib/timeSync';
 import {
   OPTION_LETTERS,
   type LeaderboardView,
   type RoundQuestionItem,
 } from '../../../lib/types';
-import { computeRemainingMs } from '../../../lib/timeSync';
 import {
   useServerCountdown,
   useServerTimeOffset,
@@ -69,8 +75,14 @@ function triggerCsvDownload(filename: string, csvContent: string): void {
 }
 
 export const LiveControlPage: React.FC = () => {
-  const { competition, faculties, participants, loading: compLoading } =
-    useCompetition();
+  const {
+    competition,
+    faculties,
+    participants,
+    loading: compLoading,
+    refresh: refreshCompetitionContext,
+  } = useCompetition();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const { offsetMs, synced: timeSynced } = useServerTimeOffset();
 
@@ -90,10 +102,16 @@ export const LiveControlPage: React.FC = () => {
   const [confirmFinishOpen, setConfirmFinishOpen] = useState(false);
   const [downloadingCsv, setDownloadingCsv] = useState(false);
 
+  // Smooth tick for Game Director status countdown ("Next: leaderboard in 4s")
+  const [directorClockMs, setDirectorClockMs] = useState<number>(() => Date.now());
+
   const autoClosedKeyRef = useRef<string | null>(null);
   const autoRevealedClosedKeyRef = useRef<string | null>(null);
   const autoRevealTimerRef = useRef<number | null>(null);
   const countdownTimerRef = useRef<number | null>(null);
+  const directorTimerRef = useRef<number | null>(null);
+  const firedDirectorKeysRef = useRef<Set<string>>(new Set());
+  const autostartHandledRef = useRef<boolean>(false);
   const competitionChannelRef = useRef<
     ReturnType<NonNullable<typeof supabase>['channel']> | null
   >(null);
@@ -215,6 +233,10 @@ export const LiveControlPage: React.FC = () => {
         window.clearTimeout(countdownTimerRef.current);
         countdownTimerRef.current = null;
       }
+      if (directorTimerRef.current !== null) {
+        window.clearTimeout(directorTimerRef.current);
+        directorTimerRef.current = null;
+      }
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleFocus);
       window.clearInterval(poll);
@@ -224,8 +246,33 @@ export const LiveControlPage: React.FC = () => {
   }, [competition?.id, refreshLive]);
 
   const state = snapshot?.state ?? null;
-  const roundQuestions = snapshot?.roundQuestions ?? [];
+  const roundQuestions = useMemo(
+    () =>
+      [...(snapshot?.roundQuestions ?? [])].sort(
+        (a, b) => a.position - b.position,
+      ),
+    [snapshot?.roundQuestions],
+  );
   const currentRq = snapshot?.currentRoundQuestion ?? null;
+
+  const liveSettings = snapshot?.competitionSettings ?? {
+    mode: competition?.mode ?? 'teams',
+    joining_open: competition?.joining_open ?? true,
+    auto_play: competition?.auto_play ?? true,
+    reveal_seconds: competition?.reveal_seconds ?? 5,
+    leaderboard_seconds: competition?.leaderboard_seconds ?? 6,
+  };
+  const isGameMode = liveSettings.mode === 'game';
+  const autoPlayEnabled = isGameMode && liveSettings.auto_play;
+
+  // 250ms tick for live status text countdown when in game mode
+  useEffect(() => {
+    if (!isGameMode) return;
+    const id = window.setInterval(() => {
+      setDirectorClockMs(Date.now());
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [isGameMode]);
 
   const currentQuestionIndex = useMemo(() => {
     if (!currentRq) return -1;
@@ -284,19 +331,27 @@ export const LiveControlPage: React.FC = () => {
   );
 
   const runAction = useCallback(
-    async (actionName: string, fn: () => Promise<void>) => {
+    async (
+      actionName: string,
+      fn: () => Promise<void>,
+      options?: { ignoreAlreadyDone?: boolean },
+    ) => {
       setActionError(null);
       setBusyAction(actionName);
       try {
         await fn();
         await refreshLive();
       } catch (err) {
-        console.error(`[QuizArena] Live action "${actionName}" failed:`, err);
-        setActionError(
+        const message =
           err instanceof Error
             ? err.message
-            : 'That action could not be completed. Please try again.',
-        );
+            : 'That action could not be completed. Please try again.';
+        if (options?.ignoreAlreadyDone && isIgnorableDirectorError(message)) {
+          await refreshLive();
+        } else {
+          console.error(`[QuizArena] Live action "${actionName}" failed:`, err);
+          setActionError(message);
+        }
       } finally {
         setBusyAction(null);
       }
@@ -318,7 +373,12 @@ export const LiveControlPage: React.FC = () => {
 
   // 3, 2, 1, GO! Broadcast countdown before starting a question
   const startQuestionWithCountdown = useCallback(
-    async (targetRq: RoundQuestionItem, questionNumber: number, actionKey: string) => {
+    async (
+      targetRq: RoundQuestionItem,
+      questionNumber: number,
+      actionKey: string,
+      options?: { ignoreAlreadyDone?: boolean },
+    ) => {
       if (!competition?.id) return;
       if (countdownTimerRef.current !== null) {
         window.clearTimeout(countdownTimerRef.current);
@@ -358,12 +418,16 @@ export const LiveControlPage: React.FC = () => {
             await adminStartQuestion(competition.id, targetRq.id);
             await refreshLive();
           } catch (err) {
-            console.error('[QuizArena] Start question failed:', err);
-            setActionError(
+            const msg =
               err instanceof Error
                 ? err.message
-                : 'Could not start the question. Please try again.',
-            );
+                : 'Could not start the question. Please try again.';
+            if (options?.ignoreAlreadyDone && isIgnorableDirectorError(msg)) {
+              await refreshLive();
+            } else {
+              console.error('[QuizArena] Start question failed:', err);
+              setActionError(msg);
+            }
           } finally {
             setCountdownOverlay(null);
             setBusyAction(null);
@@ -374,8 +438,187 @@ export const LiveControlPage: React.FC = () => {
     [competition?.id, offsetMs, refreshLive],
   );
 
-  // Automatic reveal: when server-synced countdown reaches 0, wait ~1s then call admin_close_question -> admin_reveal_answer once
+  // Handle ?autostart=1 from Step 4's "Start game" button
   useEffect(() => {
+    if (
+      autostartHandledRef.current ||
+      !isGameMode ||
+      !competition?.id ||
+      !state ||
+      roundQuestions.length === 0 ||
+      isBusy
+    ) {
+      return;
+    }
+
+    if (searchParams.get('autostart') !== '1') return;
+
+    autostartHandledRef.current = true;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('autostart');
+    setSearchParams(nextParams, { replace: true });
+
+    if (state.phase === 'waiting' || state.phase === 'not_started') {
+      const first = roundQuestions[0];
+      if (first) {
+        void startQuestionWithCountdown(first, 1, 'start-game', {
+          ignoreAlreadyDone: true,
+        });
+      }
+    }
+  }, [
+    isGameMode,
+    competition?.id,
+    state,
+    roundQuestions,
+    isBusy,
+    searchParams,
+    setSearchParams,
+    startQuestionWithCountdown,
+  ]);
+
+  // --- PART C: GAME DIRECTOR (auto-play) — runs ONLY here on LiveControlPage ---
+  const directorPlan = useMemo(
+    () =>
+      computeDirectorPlan({
+        mode: liveSettings.mode,
+        autoPlay: liveSettings.auto_play,
+        state,
+        roundQuestions,
+        revealSeconds: liveSettings.reveal_seconds,
+        leaderboardSeconds: liveSettings.leaderboard_seconds,
+        nowServerMs: directorClockMs + offsetMs,
+      }),
+    [
+      liveSettings.mode,
+      liveSettings.auto_play,
+      liveSettings.reveal_seconds,
+      liveSettings.leaderboard_seconds,
+      state,
+      roundQuestions,
+      directorClockMs,
+      offsetMs,
+    ],
+  );
+
+  useEffect(() => {
+    if (directorTimerRef.current !== null) {
+      window.clearTimeout(directorTimerRef.current);
+      directorTimerRef.current = null;
+    }
+
+    if (
+      !isGameMode ||
+      !autoPlayEnabled ||
+      !competition?.id ||
+      !state ||
+      !timeSynced
+    ) {
+      return;
+    }
+
+    const freshPlan = computeDirectorPlan({
+      mode: liveSettings.mode,
+      autoPlay: liveSettings.auto_play,
+      state,
+      roundQuestions,
+      revealSeconds: liveSettings.reveal_seconds,
+      leaderboardSeconds: liveSettings.leaderboard_seconds,
+      nowServerMs: Date.now() + offsetMs,
+    });
+
+    if (freshPlan.action === 'none' || !freshPlan.transitionKey) {
+      return;
+    }
+
+    if (firedDirectorKeysRef.current.has(freshPlan.transitionKey)) {
+      return;
+    }
+
+    const compId = competition.id;
+    const transitionKey = freshPlan.transitionKey;
+
+    directorTimerRef.current = window.setTimeout(() => {
+      directorTimerRef.current = null;
+      if (firedDirectorKeysRef.current.has(transitionKey)) return;
+      firedDirectorKeysRef.current.add(transitionKey);
+
+      if (freshPlan.action === 'close_and_reveal') {
+        void runAction(
+          'director-close-reveal',
+          async () => {
+            try {
+              await adminCloseQuestion(compId);
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : '';
+              if (!isIgnorableDirectorError(msg)) throw err;
+            }
+            await adminRevealAnswer(compId);
+          },
+          { ignoreAlreadyDone: true },
+        );
+      } else if (freshPlan.action === 'reveal_only') {
+        void runAction(
+          'director-reveal',
+          () => adminRevealAnswer(compId),
+          { ignoreAlreadyDone: true },
+        );
+      } else if (freshPlan.action === 'show_leaderboard') {
+        void runAction(
+          'director-leaderboard',
+          () => adminSetDisplay(compId, 'leaderboard', 'individual'),
+          { ignoreAlreadyDone: true },
+        );
+      } else if (
+        freshPlan.action === 'next_question' &&
+        freshPlan.targetRq &&
+        freshPlan.targetQuestionNumber !== null
+      ) {
+        void startQuestionWithCountdown(
+          freshPlan.targetRq,
+          freshPlan.targetQuestionNumber,
+          'director-next-question',
+          { ignoreAlreadyDone: true },
+        );
+      } else if (freshPlan.action === 'finish') {
+        void runAction(
+          'director-finish',
+          () => adminSetDisplay(compId, 'finished', null),
+          { ignoreAlreadyDone: true },
+        );
+      }
+    }, freshPlan.delayMs);
+
+    return () => {
+      if (directorTimerRef.current !== null) {
+        window.clearTimeout(directorTimerRef.current);
+        directorTimerRef.current = null;
+      }
+    };
+  }, [
+    isGameMode,
+    autoPlayEnabled,
+    competition?.id,
+    state?.phase,
+    state?.version,
+    state?.updated_at,
+    state?.question_deadline,
+    state?.is_paused,
+    state?.current_round_question_id,
+    roundQuestions,
+    liveSettings.mode,
+    liveSettings.auto_play,
+    liveSettings.reveal_seconds,
+    liveSettings.leaderboard_seconds,
+    offsetMs,
+    timeSynced,
+    runAction,
+    startQuestionWithCountdown,
+  ]);
+
+  // --- TEAMS MODE (and manual game mode) automatic close + reveal on timer expiry ---
+  useEffect(() => {
+    if (autoPlayEnabled) return; // Game Director handles this when auto-play is active
     if (
       !competition?.id ||
       !state ||
@@ -399,12 +642,17 @@ export const LiveControlPage: React.FC = () => {
     const compId = competition.id;
     autoRevealTimerRef.current = window.setTimeout(() => {
       autoRevealTimerRef.current = null;
-      void runAction('auto-close-reveal', async () => {
-        await adminCloseQuestion(compId);
-        await adminRevealAnswer(compId);
-      });
+      void runAction(
+        'auto-close-reveal',
+        async () => {
+          await adminCloseQuestion(compId);
+          await adminRevealAnswer(compId);
+        },
+        { ignoreAlreadyDone: true },
+      );
     }, 1000);
   }, [
+    autoPlayEnabled,
     competition?.id,
     state,
     remainingMs,
@@ -413,8 +661,9 @@ export const LiveControlPage: React.FC = () => {
     runAction,
   ]);
 
-  // If organiser refreshes while phase is already question_closed, automatically finish the reveal once
+  // If organiser refreshes while phase is already question_closed (non-auto-play), finish reveal once
   useEffect(() => {
+    if (autoPlayEnabled) return;
     if (!competition?.id || !state || state.phase !== 'question_closed' || isBusy) {
       return;
     }
@@ -422,8 +671,105 @@ export const LiveControlPage: React.FC = () => {
     if (autoRevealedClosedKeyRef.current === closedKey) return;
     autoRevealedClosedKeyRef.current = closedKey;
 
-    void runAction('auto-reveal', () => adminRevealAnswer(competition.id));
-  }, [competition?.id, state, isBusy, runAction]);
+    void runAction(
+      'auto-reveal',
+      () => adminRevealAnswer(competition.id),
+      { ignoreAlreadyDone: true },
+    );
+  }, [autoPlayEnabled, competition?.id, state, isBusy, runAction]);
+
+  // Game Mode controls: Pause game, Resume, Skip
+  const handlePauseGame = async () => {
+    if (!competition?.id) return;
+    if (directorTimerRef.current !== null) {
+      window.clearTimeout(directorTimerRef.current);
+      directorTimerRef.current = null;
+    }
+    await runAction('pause-game', async () => {
+      await updateCompetitionSettings(competition.id, { auto_play: false });
+      if (state?.phase === 'question_open' && !state.is_paused) {
+        await adminPause(competition.id);
+      }
+      await refreshCompetitionContext();
+    });
+  };
+
+  const handleResumeGame = async () => {
+    if (!competition?.id) return;
+    // Allow re-scheduling transitions cleanly after resume
+    firedDirectorKeysRef.current.clear();
+    await runAction('resume-game', async () => {
+      await updateCompetitionSettings(competition.id, { auto_play: true });
+      if (state?.phase === 'question_open' && state.is_paused) {
+        await adminResume(competition.id);
+      }
+      await refreshCompetitionContext();
+    });
+  };
+
+  const handleSkipStep = async () => {
+    if (!competition?.id || !state) return;
+    if (directorTimerRef.current !== null) {
+      window.clearTimeout(directorTimerRef.current);
+      directorTimerRef.current = null;
+    }
+    if (directorPlan.transitionKey) {
+      firedDirectorKeysRef.current.add(directorPlan.transitionKey);
+    }
+
+    if (state.phase === 'question_open') {
+      await runAction(
+        'skip-step',
+        async () => {
+          try {
+            await adminCloseQuestion(competition.id);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : '';
+            if (!isIgnorableDirectorError(msg)) throw err;
+          }
+          await adminRevealAnswer(competition.id);
+        },
+        { ignoreAlreadyDone: true },
+      );
+      return;
+    }
+
+    if (state.phase === 'question_closed') {
+      await runAction(
+        'skip-step',
+        () => adminRevealAnswer(competition.id),
+        { ignoreAlreadyDone: true },
+      );
+      return;
+    }
+
+    if (state.phase === 'answer_revealed' || state.phase === 'stats') {
+      await runAction(
+        'skip-step',
+        () => adminSetDisplay(competition.id, 'leaderboard', 'individual'),
+        { ignoreAlreadyDone: true },
+      );
+      return;
+    }
+
+    if (state.phase === 'leaderboard') {
+      if (nextRq) {
+        const nextNum = Math.max(
+          1,
+          roundQuestions.findIndex((rq) => rq.id === nextRq.id) + 1,
+        );
+        await startQuestionWithCountdown(nextRq, nextNum, 'skip-step', {
+          ignoreAlreadyDone: true,
+        });
+      } else {
+        await runAction(
+          'skip-step',
+          () => adminSetDisplay(competition.id, 'finished', null),
+          { ignoreAlreadyDone: true },
+        );
+      }
+    }
+  };
 
   const handleDownloadResults = async () => {
     if (!competition?.id) return;
@@ -433,7 +779,11 @@ export const LiveControlPage: React.FC = () => {
       const { faculty, individual } = await fetchLeaderboardsForCsv(
         competition.id,
       );
-      const csv = buildResultsCsv(competition.name, faculty, individual);
+      const csv = buildResultsCsv(
+        competition.name,
+        isGameMode ? [] : faculty,
+        individual,
+      );
       const safeName =
         competition.name
           .trim()
@@ -470,7 +820,7 @@ export const LiveControlPage: React.FC = () => {
             Live control
           </h1>
           <p className="mt-1.5 text-sm text-ink-secondary">
-            Run the competition step by step from here.
+            Run the quiz step by step from here.
           </p>
         </div>
 
@@ -551,12 +901,20 @@ export const LiveControlPage: React.FC = () => {
     phase === 'answer_revealed' ||
     phase === 'stats' ||
     phase === 'leaderboard';
+  const isGameActive =
+    phase === 'question_open' ||
+    phase === 'question_closed' ||
+    phase === 'answer_revealed' ||
+    phase === 'stats' ||
+    phase === 'leaderboard';
 
   const projectorSummary = (() => {
     switch (phase) {
       case 'not_started':
       case 'waiting':
-        return `Showing the welcome screen for ${competition.name} with ${totalAcceptedCount} accepted ${totalAcceptedCount === 1 ? 'participant' : 'participants'}.`;
+        return isGameMode
+          ? `Showing the join address, QR code, and ${totalAcceptedCount} ${totalAcceptedCount === 1 ? 'player' : 'players'} in the lobby.`
+          : `Showing the welcome screen for ${competition.name} with ${totalAcceptedCount} accepted ${totalAcceptedCount === 1 ? 'participant' : 'participants'}.`;
       case 'question_open':
         return state?.is_paused
           ? `Showing Question ${currentQuestionIndex + 1} of ${roundQuestions.length} (Paused).`
@@ -564,13 +922,15 @@ export const LiveControlPage: React.FC = () => {
       case 'question_closed':
         return `Showing TIME'S UP for Question ${currentQuestionIndex + 1}.`;
       case 'answer_revealed':
-        return `Showing the correct answer (${currentRq?.correct_option ?? '—'}) and every participant's result.`;
+        return `Showing the correct answer (${currentRq?.correct_option ?? '—'}) and player results.`;
       case 'stats':
         return 'Showing the A, B, C, D answer chart with percentages.';
       case 'leaderboard':
-        return state?.leaderboard_view === 'faculty'
-          ? 'Showing the faculty leaderboard.'
-          : 'Showing the individual leaderboard.';
+        return isGameMode
+          ? `Showing the top 10 players after Question ${currentQuestionIndex + 1} of ${roundQuestions.length}.`
+          : state?.leaderboard_view === 'faculty'
+            ? 'Showing the faculty leaderboard.'
+            : 'Showing the individual leaderboard.';
       case 'finished':
         return 'Showing the winner podium and final results.';
     }
@@ -629,7 +989,7 @@ export const LiveControlPage: React.FC = () => {
 
       {/* Main Live Stage Card */}
       <section className="arena-card space-y-6 p-6 sm:p-8">
-        {/* Top strip: Question progress & circular countdown */}
+        {/* Top strip: Question progress, Game Director status line, & circular countdown */}
         <div className="flex flex-wrap items-center justify-between gap-6 border-b border-border-subtle pb-6">
           <div>
             <p className="text-xs font-medium text-ink-muted">Current status</p>
@@ -641,10 +1001,19 @@ export const LiveControlPage: React.FC = () => {
               phase !== 'waiting' &&
               phase !== 'finished' && (
                 <p className="mt-1 text-sm text-ink-secondary tabular-nums">
-                  {currentRq.round_name} &middot; Question {currentQuestionIndex + 1} of{' '}
-                  {roundQuestions.length}
+                  {isGameMode
+                    ? `Question ${currentQuestionIndex + 1} of ${roundQuestions.length}`
+                    : `${currentRq.round_name} · Question ${currentQuestionIndex + 1} of ${roundQuestions.length}`}
                 </p>
               )}
+            {isGameMode && directorPlan.statusText && (
+              <p
+                data-testid="director-status-line"
+                className="mt-2 text-sm font-medium text-accent-light tabular-nums"
+              >
+                {directorPlan.statusText}
+              </p>
+            )}
           </div>
 
           {(phase === 'question_open' || phase === 'question_closed') && (
@@ -673,7 +1042,7 @@ export const LiveControlPage: React.FC = () => {
           )}
         </div>
 
-        {/* Current question preview (visible whenever a question is active / closed / revealed / stats) */}
+        {/* Current question preview */}
         {currentRq &&
           (phase === 'question_open' ||
             phase === 'question_closed' ||
@@ -730,71 +1099,128 @@ export const LiveControlPage: React.FC = () => {
             </div>
           )}
 
-        {/* Phase-specific controls — ONLY buttons valid right now */}
+        {/* Phase-specific controls */}
         <div className="space-y-4 pt-2">
-          {/* WAITING ROOM READINESS LIST (not_started / waiting) */}
+          {/* LOBBY / WAITING ROOM LIST */}
           {(phase === 'not_started' || phase === 'waiting') && (
             <div
               data-testid="live-ready-panel"
               className="space-y-3 rounded-xl border border-border-subtle bg-canvas/70 p-4 sm:p-5"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p
-                  data-testid="live-ready-count"
-                  className="text-sm font-semibold text-ink-primary tabular-nums"
-                >
-                  {readyAcceptedCount} of {totalAcceptedCount} participants ready
-                </p>
-                <p className="text-xs text-ink-muted">
-                  You can start whenever you are ready.
-                </p>
-              </div>
-
-              {readyParticipantsList.length === 0 ? (
-                <p className="text-sm text-ink-secondary">
-                  No accepted participants yet.
-                </p>
-              ) : (
-                <ul className="grid gap-2 sm:grid-cols-2">
-                  {readyParticipantsList.map((member) => (
-                    <li
-                      key={member.id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-sm"
+              {isGameMode ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p
+                      data-testid="live-ready-count"
+                      className="text-sm font-semibold text-ink-primary tabular-nums"
                     >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span
-                          aria-hidden="true"
-                          className={[
-                            'h-2.5 w-2.5 shrink-0 rounded-full',
-                            member.ready
-                              ? 'bg-emerald-400'
-                              : 'bg-border-strong',
-                          ].join(' ')}
-                        />
-                        <div className="min-w-0">
-                          <p className="truncate font-medium text-ink-primary">
-                            {member.name}
-                          </p>
-                          {member.facultyName && (
-                            <p className="truncate text-xs text-ink-muted">
-                              {member.facultyName}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      <span
-                        className={[
-                          'text-xs font-medium shrink-0',
-                          member.ready
-                            ? 'text-emerald-300'
-                            : 'text-ink-muted',
-                        ].join(' ')}
-                      >
-                        {member.ready ? 'Ready' : 'Waiting'}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                      {totalAcceptedCount}{' '}
+                      {totalAcceptedCount === 1 ? 'player' : 'players'} in the
+                      lobby
+                    </p>
+                    <p className="text-xs text-ink-muted">
+                      Press Start game whenever you are ready.
+                    </p>
+                  </div>
+
+                  {participants.length === 0 ? (
+                    <p className="text-sm text-ink-secondary">
+                      Waiting for players to join...
+                    </p>
+                  ) : (
+                    <ul className="flex flex-wrap gap-2">
+                      {participants.slice(0, 30).map((member) => {
+                        const isOnline =
+                          onlineIds.has(member.id) ||
+                          Boolean(member.user_id && onlineIds.has(member.user_id));
+                        return (
+                          <li
+                            key={member.id}
+                            className="inline-flex items-center gap-2 rounded-xl border border-border-subtle bg-surface px-3.5 py-2 text-sm text-ink-primary"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={[
+                                'h-2 w-2 rounded-full',
+                                isOnline ? 'bg-emerald-400' : 'bg-border-strong',
+                              ].join(' ')}
+                            />
+                            <span className="max-w-[12rem] truncate font-medium">
+                              {member.name}
+                            </span>
+                          </li>
+                        );
+                      })}
+                      {participants.length > 30 && (
+                        <li className="inline-flex items-center rounded-xl border border-border-subtle bg-surface px-3.5 py-2 text-sm text-ink-secondary tabular-nums">
+                          +{participants.length - 30} more
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p
+                      data-testid="live-ready-count"
+                      className="text-sm font-semibold text-ink-primary tabular-nums"
+                    >
+                      {readyAcceptedCount} of {totalAcceptedCount} participants
+                      ready
+                    </p>
+                    <p className="text-xs text-ink-muted">
+                      You can start whenever you are ready.
+                    </p>
+                  </div>
+
+                  {readyParticipantsList.length === 0 ? (
+                    <p className="text-sm text-ink-secondary">
+                      No accepted participants yet.
+                    </p>
+                  ) : (
+                    <ul className="grid gap-2 sm:grid-cols-2">
+                      {readyParticipantsList.map((member) => (
+                        <li
+                          key={member.id}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-sm"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span
+                              aria-hidden="true"
+                              className={[
+                                'h-2.5 w-2.5 shrink-0 rounded-full',
+                                member.ready
+                                  ? 'bg-emerald-400'
+                                  : 'bg-border-strong',
+                              ].join(' ')}
+                            />
+                            <div className="min-w-0">
+                              <p className="truncate font-medium text-ink-primary">
+                                {member.name}
+                              </p>
+                              {member.facultyName && (
+                                <p className="truncate text-xs text-ink-muted">
+                                  {member.facultyName}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <span
+                            className={[
+                              'text-xs font-medium shrink-0',
+                              member.ready
+                                ? 'text-emerald-300'
+                                : 'text-ink-muted',
+                            ].join(' ')}
+                          >
+                            {member.ready ? 'Ready' : 'Waiting'}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -814,7 +1240,7 @@ export const LiveControlPage: React.FC = () => {
                 }
                 className="h-12 px-7 text-base"
               >
-                Open the waiting room
+                {isGameMode ? 'Open lobby' : 'Open the waiting room'}
               </Button>
             </div>
           )}
@@ -825,23 +1251,159 @@ export const LiveControlPage: React.FC = () => {
               <Button
                 variant="primary"
                 size="lg"
-                loading={busyAction === 'start-q1'}
+                loading={busyAction === 'start-q1' || busyAction === 'start-game'}
                 disabled={isBusy || roundQuestions.length === 0}
                 leftIcon={<Play className="h-5 w-5" />}
                 onClick={() => {
                   const first = roundQuestions[0];
                   if (!first) return;
-                  void startQuestionWithCountdown(first, 1, 'start-q1');
+                  void startQuestionWithCountdown(
+                    first,
+                    1,
+                    isGameMode ? 'start-game' : 'start-q1',
+                    { ignoreAlreadyDone: isGameMode },
+                  );
                 }}
                 className="h-12 px-7 text-base"
               >
-                Start question 1
+                {isGameMode ? 'Start game' : 'Start question 1'}
               </Button>
             </div>
           )}
 
-          {/* QUESTION RUNNING / PAUSED */}
-          {phase === 'question_open' && (
+          {/* GAME MODE DIRECTOR CONTROLS */}
+          {isGameMode && isGameActive && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-3">
+                {autoPlayEnabled ? (
+                  <Button
+                    variant="secondary"
+                    size="lg"
+                    loading={busyAction === 'pause-game'}
+                    disabled={isBusy}
+                    leftIcon={<Pause className="h-4 w-4" />}
+                    onClick={() => void handlePauseGame()}
+                    className="h-12 px-6 text-base"
+                  >
+                    Pause game
+                  </Button>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    loading={busyAction === 'resume-game'}
+                    disabled={isBusy}
+                    leftIcon={<Play className="h-4 w-4" />}
+                    onClick={() => void handleResumeGame()}
+                    className="h-12 px-6 text-base"
+                  >
+                    Resume
+                  </Button>
+                )}
+
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  loading={busyAction === 'skip-step'}
+                  disabled={isBusy}
+                  leftIcon={<SkipForward className="h-4 w-4" />}
+                  onClick={() => void handleSkipStep()}
+                  className="h-12 px-6 text-base"
+                >
+                  Skip
+                </Button>
+
+                {phase === 'question_open' && (
+                  <Button
+                    variant="ghost"
+                    size="md"
+                    loading={busyAction === 'close-early'}
+                    disabled={isBusy}
+                    leftIcon={<Square className="h-4 w-4" />}
+                    onClick={() =>
+                      void runAction(
+                        'close-early',
+                        async () => {
+                          await adminCloseQuestion(competition.id);
+                          await adminRevealAnswer(competition.id);
+                        },
+                        { ignoreAlreadyDone: true },
+                      )
+                    }
+                    className="border border-border-strong"
+                  >
+                    Close early
+                  </Button>
+                )}
+              </div>
+
+              {/* Manual buttons shown whenever auto-play is turned off in game mode */}
+              {!autoPlayEnabled && inPostRevealStage && (
+                <div className="flex flex-wrap items-center gap-3 border-t border-border-subtle pt-4">
+                  <Button
+                    variant={phase === 'leaderboard' ? 'secondary' : 'ghost'}
+                    size="md"
+                    loading={busyAction === 'show-leaderboard'}
+                    disabled={isBusy}
+                    leftIcon={<Trophy className="h-4 w-4" />}
+                    onClick={() =>
+                      void runAction('show-leaderboard', () =>
+                        adminSetDisplay(
+                          competition.id,
+                          'leaderboard',
+                          'individual',
+                        ),
+                      )
+                    }
+                    className="border border-border-strong"
+                  >
+                    Show leaderboard
+                  </Button>
+
+                  {!isLastQuestion && nextRq ? (
+                    <Button
+                      variant="primary"
+                      size="md"
+                      loading={busyAction === 'next-question'}
+                      disabled={isBusy}
+                      rightIcon={<ArrowRight className="h-4 w-4" />}
+                      onClick={() =>
+                        void startQuestionWithCountdown(
+                          nextRq,
+                          Math.max(2, currentQuestionIndex + 2),
+                          'next-question',
+                          { ignoreAlreadyDone: true },
+                        )
+                      }
+                    >
+                      Next question
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      size="md"
+                      loading={busyAction === 'finish'}
+                      disabled={isBusy}
+                      leftIcon={<Flag className="h-4 w-4" />}
+                      onClick={() => setConfirmFinishOpen(true)}
+                    >
+                      Finish quiz
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              <p
+                data-testid="director-laptop-note"
+                className="text-xs text-ink-muted"
+              >
+                Keep this page open on the organiser laptop while the game runs.
+              </p>
+            </div>
+          )}
+
+          {/* TEAMS MODE CONTROLS (unchanged) */}
+          {!isGameMode && phase === 'question_open' && (
             <div className="flex flex-wrap items-center gap-3">
               {state?.is_paused ? (
                 <Button
@@ -892,8 +1454,7 @@ export const LiveControlPage: React.FC = () => {
             </div>
           )}
 
-          {/* TIME IS UP (automatically revealing) */}
-          {phase === 'question_closed' && (
+          {!isGameMode && phase === 'question_closed' && (
             <div className="flex flex-wrap items-center gap-4">
               <Spinner size="sm" label="Revealing answers..." />
               {actionError && (
@@ -913,10 +1474,8 @@ export const LiveControlPage: React.FC = () => {
             </div>
           )}
 
-          {/* ANSWERS SHOWN / STATS / LEADERBOARD */}
-          {inPostRevealStage && (
+          {!isGameMode && inPostRevealStage && (
             <div className="space-y-5">
-              {/* Secondary display buttons + leaderboard view toggle */}
               <div className="flex flex-wrap items-center gap-3">
                 <Button
                   variant={phase === 'stats' ? 'secondary' : 'ghost'}
@@ -1003,7 +1562,6 @@ export const LiveControlPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Single clear main button: Next question OR Finish quiz */}
               <div className="border-t border-border-subtle pt-5">
                 {!isLastQuestion && nextRq ? (
                   <Button

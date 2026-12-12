@@ -1,4 +1,9 @@
 import {
+  formatJoinGameError,
+  parseMyStandingResponse,
+  parseOpenGameResponse,
+} from './gameModeLogic';
+import {
   extractRawPhaseFromLiveQuestion,
   normalizeCompetitionState,
   parseJoinInfoResponse,
@@ -19,6 +24,8 @@ import type {
   CompetitionStateRow,
   JoinInfo,
   LiveQuestionData,
+  MyStandingData,
+  OpenGameInfo,
   OptionLetter,
   ParticipantJoinStatus,
   ParticipantResultData,
@@ -153,6 +160,48 @@ export async function fetchMyJoinStatus(): Promise<ParticipantJoinStatus> {
   return parseJoinStatusResponse(data);
 }
 
+export async function fetchOpenGame(): Promise<OpenGameInfo | null> {
+  const client = getSupabaseClient();
+  let { data, error } = await client.rpc('get_open_game');
+
+  if (error && isAuthRequiredError(error)) {
+    await ensureAnonymousSession();
+    const retry = await client.rpc('get_open_game');
+    data = retry.data;
+    error = retry.error;
+  }
+
+  if (error) {
+    console.error('[QuizArena] get_open_game failed:', error);
+    throw new Error(
+      friendlyParticipantError(
+        error.message,
+        'Could not check for an open game right now.',
+      ),
+    );
+  }
+
+  return parseOpenGameResponse(data);
+}
+
+export async function joinOpenGame(name: string): Promise<void> {
+  const trimmed = name.trim();
+  if (trimmed.length < 2) {
+    throw new Error('Please enter a name with at least 2 characters.');
+  }
+
+  await ensureAnonymousSession();
+  const client = getSupabaseClient();
+  const { error } = await client.rpc('join_game', {
+    p_name: trimmed,
+  });
+
+  if (error) {
+    console.error('[QuizArena] join_game failed:', error);
+    throw new Error(formatJoinGameError(error.message));
+  }
+}
+
 export async function fetchJoinInfo(joinCode: string): Promise<JoinInfo> {
   const cleaned = normalizeJoinCodeInput(joinCode);
   if (!cleaned) {
@@ -229,7 +278,7 @@ export async function fetchOwnCompetitionState(
 ): Promise<OwnCompetitionStateResult> {
   const client = getSupabaseClient();
   const columns =
-    'competition_id, phase, paused, question_deadline, remaining_ms, current_round_question_id, version, leaderboard_view';
+    'competition_id, phase, paused, question_deadline, remaining_ms, current_round_question_id, version, leaderboard_view, updated_at';
 
   let data: Record<string, unknown> | null = null;
   let error: { message?: string } | null = null;
@@ -347,4 +396,19 @@ export async function fetchMyResult(): Promise<ParticipantResultData | null> {
   }
 
   return parseMyResultResponse(data);
+}
+
+export async function fetchMyStanding(
+  participantId?: string | null,
+  playerName?: string | null,
+): Promise<MyStandingData | null> {
+  const client = getSupabaseClient();
+  const { data, error } = await client.rpc('get_my_standing');
+
+  if (error) {
+    console.error('[QuizArena] get_my_standing failed:', error);
+    return null;
+  }
+
+  return parseMyStandingResponse(data, participantId, playerName);
 }

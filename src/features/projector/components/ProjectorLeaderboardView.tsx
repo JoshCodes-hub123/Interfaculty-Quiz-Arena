@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { Crown, Medal } from 'lucide-react';
+import { ArrowDown, ArrowUp, Crown, Medal } from 'lucide-react';
+import type { RankChangeInfo } from '../../../lib/gameModeLogic';
 import type {
   FacultyLeaderboardRow,
   IndividualLeaderboardRow,
@@ -11,6 +12,10 @@ export interface ProjectorLeaderboardViewProps {
   view: LeaderboardView;
   individualRows: IndividualLeaderboardRow[];
   facultyRows: FacultyLeaderboardRow[];
+  isGameMode?: boolean;
+  questionNumber?: number;
+  totalQuestions?: number;
+  rankChanges?: ReadonlyMap<string, RankChangeInfo>;
 }
 
 function getRankSurfaceClass(position: number): string {
@@ -60,7 +65,109 @@ const RankBadge: React.FC<{ position: number }> = ({ position }) => {
 
 export const ProjectorLeaderboardView: React.FC<
   ProjectorLeaderboardViewProps
-> = ({ view, individualRows, facultyRows }) => {
+> = ({
+  view,
+  individualRows,
+  facultyRows,
+  isGameMode = false,
+  questionNumber,
+  totalQuestions,
+  rankChanges,
+}) => {
+  // Game Mode: always Top 10 individuals, no faculty, smooth position animation + up/down arrows
+  if (isGameMode) {
+    const topTen = individualRows.slice(0, 10);
+    const hasProgress =
+      typeof questionNumber === 'number' &&
+      typeof totalQuestions === 'number' &&
+      totalQuestions > 0;
+
+    return (
+      <div
+        data-testid="projector-leaderboard-game"
+        className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-7 py-4"
+      >
+        <div className="text-center">
+          <p className="font-display text-lg font-medium text-accent-light tabular-nums">
+            {hasProgress
+              ? `After question ${questionNumber} of ${totalQuestions}`
+              : 'Top 10'}
+          </p>
+          <h1 className="mt-1 font-display text-4xl font-bold tracking-tight text-white sm:text-5xl">
+            Leaderboard
+          </h1>
+        </div>
+
+        {topTen.length === 0 ? (
+          <div className="arena-card p-12 text-center text-xl text-ink-secondary">
+            No scores recorded yet.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="grid grid-cols-[5.5rem_1fr_8rem] px-6 text-sm font-semibold text-ink-muted">
+              <span>Rank</span>
+              <span>Player</span>
+              <span className="text-right">Points</span>
+            </div>
+
+            {topTen.map((row) => {
+              const change = rankChanges?.get(row.participant_id);
+              return (
+                <motion.div
+                  key={row.participant_id}
+                  layout
+                  transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                  data-testid="projector-game-leaderboard-row"
+                  className={[
+                    'grid grid-cols-[5.5rem_1fr_8rem] items-center rounded-2xl border px-6 py-3.5',
+                    getRankSurfaceClass(row.position),
+                  ].join(' ')}
+                >
+                  <div className="flex items-center gap-2">
+                    <RankBadge position={row.position} />
+                  </div>
+
+                  <div className="flex min-w-0 items-center gap-3 pr-4">
+                    <span className="truncate font-display text-2xl font-bold text-white">
+                      {row.name}
+                    </span>
+
+                    {change && change.direction === 'up' && (
+                      <span
+                        data-testid="rank-change-up"
+                        aria-label={`Moved up ${change.delta}`}
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-emerald-500/15 px-2 py-0.5 text-sm font-bold text-emerald-300 tabular-nums"
+                      >
+                        <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                        <span>{change.delta}</span>
+                      </span>
+                    )}
+
+                    {change && change.direction === 'down' && (
+                      <span
+                        data-testid="rank-change-down"
+                        aria-label={`Moved down ${change.delta}`}
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-red-500/15 px-2 py-0.5 text-sm font-bold text-red-300 tabular-nums"
+                      >
+                        <ArrowDown className="h-4 w-4" aria-hidden="true" />
+                        <span>{change.delta}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <span className="text-right font-display text-3xl font-bold text-white tabular-nums">
+                    {row.marks}
+                  </span>
+                </motion.div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Team Mode Leaderboard (unchanged)
   const isFaculty = view === 'faculty';
 
   return (

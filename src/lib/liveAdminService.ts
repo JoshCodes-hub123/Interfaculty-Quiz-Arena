@@ -39,6 +39,19 @@ export interface LiveControlSnapshot {
   answeredCount: number;
   acceptedCount: number;
   currentRoundQuestion: RoundQuestionItem | null;
+  competitionSettings: {
+    mode: Competition['mode'];
+    joining_open: boolean;
+    auto_play: boolean;
+    reveal_seconds: number;
+    leaderboard_seconds: number;
+  };
+}
+
+export interface ProjectorLeaderboardCache {
+  key: string;
+  individual: IndividualLeaderboardRow[];
+  faculty: FacultyLeaderboardRow[];
 }
 
 export interface ProjectorSnapshot {
@@ -54,6 +67,42 @@ export interface ProjectorSnapshot {
   totalResponses: number;
   individualLeaderboard: IndividualLeaderboardRow[];
   facultyLeaderboard: FacultyLeaderboardRow[];
+  leaderboardCacheKey: string | null;
+}
+
+function mapCompetitionFromRow(
+  activeRaw: Record<string, unknown>,
+  schema: DetectedSchema,
+): Competition {
+  const rawMode = String(activeRaw.mode ?? '').trim().toLowerCase();
+  const mode: Competition['mode'] = rawMode === 'game' ? 'game' : 'teams';
+  const revealRaw = Number(activeRaw.reveal_seconds);
+  const lbRaw = Number(activeRaw.leaderboard_seconds);
+
+  return {
+    id: String(activeRaw.id ?? ''),
+    name: String(activeRaw[schema.competitions.nameCol] ?? activeRaw.name ?? ''),
+    join_code: String(
+      activeRaw[schema.competitions.joinCodeCol] ?? activeRaw.join_code ?? '',
+    ),
+    status: schema.competitions.statusCol
+      ? (activeRaw[schema.competitions.statusCol] as string | null) ?? null
+      : null,
+    mode,
+    joining_open:
+      typeof activeRaw.joining_open === 'boolean'
+        ? activeRaw.joining_open
+        : true,
+    auto_play:
+      typeof activeRaw.auto_play === 'boolean' ? activeRaw.auto_play : true,
+    reveal_seconds:
+      Number.isInteger(revealRaw) && revealRaw >= 1 && revealRaw <= 60
+        ? revealRaw
+        : 5,
+    leaderboard_seconds:
+      Number.isInteger(lbRaw) && lbRaw >= 1 && lbRaw <= 60 ? lbRaw : 6,
+    created_at: String(activeRaw.created_at ?? ''),
+  };
 }
 
 async function fetchRoundQuestionsForCompetition(
@@ -213,18 +262,24 @@ export async function fetchLiveControlSnapshot(
   const client = getSupabaseClient();
   const schema = await resolveSchema(client);
 
-  const [stateRes, roundQuestions, participantsRes] = await Promise.all([
-    client
-      .from('competition_state')
-      .select('*')
-      .eq('competition_id', competitionId)
-      .maybeSingle(),
-    fetchRoundQuestionsForCompetition(client, schema, competitionId),
-    client
-      .from('participants')
-      .select('id')
-      .eq(schema.participants.competitionIdCol, competitionId),
-  ]);
+  const [compRes, stateRes, roundQuestions, participantsRes] =
+    await Promise.all([
+      client
+        .from('competitions')
+        .select('*')
+        .eq('id', competitionId)
+        .maybeSingle(),
+      client
+        .from('competition_state')
+        .select('*')
+        .eq('competition_id', competitionId)
+        .maybeSingle(),
+      fetchRoundQuestionsForCompetition(client, schema, competitionId),
+      client
+        .from('participants')
+        .select('id')
+        .eq(schema.participants.competitionIdCol, competitionId),
+    ]);
 
   if (stateRes.error) {
     console.error('[QuizArena] Failed to load competition_state:', stateRes.error);
@@ -234,6 +289,10 @@ export async function fetchLiveControlSnapshot(
   const state = normalizeCompetitionState(stateRes.data, competitionId);
   const currentRoundQuestion = state.current_round_question_id
     ? roundQuestions.find((rq) => rq.id === state.current_round_question_id) ?? null
+    : null;
+
+  const compMapped = compRes.data
+    ? mapCompetitionFromRow(compRes.data as Record<string, unknown>, schema)
     : null;
 
   let answeredCount = 0;
@@ -258,10 +317,19 @@ export async function fetchLiveControlSnapshot(
     answeredCount,
     acceptedCount: (participantsRes.data ?? []).length,
     currentRoundQuestion,
+    competitionSettings: {
+      mode: compMapped?.mode ?? 'teams',
+      joining_open: compMapped?.joining_open ?? true,
+      auto_play: compMapped?.auto_play ?? true,
+      reveal_seconds: compMapped?.reveal_seconds ?? 5,
+      leaderboard_seconds: compMapped?.leaderboard_seconds ?? 6,
+    },
   };
 }
 
-export async function fetchProjectorSnapshot(): Promise<ProjectorSnapshot> {
+export async function fetchProjectorSnapshot(
+  prevLeaderboardCache?: ProjectorLeaderboardCache | null,
+): Promise<ProjectorSnapshot> {
   const client = getSupabaseClient();
   const schema = await resolveSchema(client);
 
@@ -290,6 +358,7 @@ export async function fetchProjectorSnapshot(): Promise<ProjectorSnapshot> {
       totalResponses: 0,
       individualLeaderboard: [],
       facultyLeaderboard: [],
+      leaderboardCacheKey: null,
     };
   }
 
@@ -305,17 +374,7 @@ export async function fetchProjectorSnapshot(): Promise<ProjectorSnapshot> {
       return false;
     }) ?? allComps[0];
 
-  const competition: Competition = {
-    id: String(activeRaw.id ?? ''),
-    name: String(activeRaw[schema.competitions.nameCol] ?? activeRaw.name ?? ''),
-    join_code: String(
-      activeRaw[schema.competitions.joinCodeCol] ?? activeRaw.join_code ?? '',
-    ),
-    status: schema.competitions.statusCol
-      ? (activeRaw[schema.competitions.statusCol] as string | null) ?? null
-      : null,
-    created_at: String(activeRaw.created_at ?? ''),
-  };
+  const competition = mapCompetitionFromRow(activeRaw, schema);
 
   let facQuery = client.from('faculties').select('*');
   if (schema.faculties.competitionIdCol) {
@@ -335,7 +394,7 @@ export async function fetchProjectorSnapshot(): Promise<ProjectorSnapshot> {
     client
       .from('competition_state')
       .select(
-        'phase, paused, question_deadline, remaining_ms, current_round_question_id, version, leaderboard_view',
+        'phase, paused, question_deadline, remaining_ms, current_round_question_id, version, leaderboard_view, updated_at',
       )
       .eq('competition_id', competition.id)
       .maybeSingle(),
@@ -431,11 +490,22 @@ export async function fetchProjectorSnapshot(): Promise<ProjectorSnapshot> {
 
   let individualLeaderboard: IndividualLeaderboardRow[] = [];
   let facultyLeaderboard: FacultyLeaderboardRow[] = [];
+  let leaderboardCacheKey: string | null = prevLeaderboardCache?.key ?? null;
 
   if (state.phase === 'leaderboard' || state.phase === 'finished') {
-    const boards = await fetchLeaderboardViews(client, competition.id);
-    individualLeaderboard = boards.individual;
-    facultyLeaderboard = boards.faculty;
+    const nextCacheKey = `${competition.id}:${state.phase}:${state.current_round_question_id ?? ''}:${state.leaderboard_view}`;
+    if (prevLeaderboardCache && prevLeaderboardCache.key === nextCacheKey) {
+      individualLeaderboard = prevLeaderboardCache.individual;
+      facultyLeaderboard = prevLeaderboardCache.faculty;
+      leaderboardCacheKey = nextCacheKey;
+    } else {
+      const boards = await fetchLeaderboardViews(client, competition.id);
+      individualLeaderboard = boards.individual;
+      facultyLeaderboard = boards.faculty;
+      leaderboardCacheKey = nextCacheKey;
+    }
+  } else {
+    leaderboardCacheKey = null;
   }
 
   return {
@@ -451,6 +521,7 @@ export async function fetchProjectorSnapshot(): Promise<ProjectorSnapshot> {
     totalResponses: statsBuilt.totalResponses,
     individualLeaderboard,
     facultyLeaderboard,
+    leaderboardCacheKey,
   };
 }
 

@@ -56,19 +56,32 @@ export function normalizePhase(raw: unknown): CompetitionPhase {
   const value = asString(raw).trim().toLowerCase();
   switch (value) {
     case 'waiting':
+    case 'lobby':
+    case 'ready':
       return 'waiting';
     case 'question_open':
     case 'question':
+    case 'question_active':
+    case 'question_live':
+    case 'open':
+    case 'active':
+    case 'asking':
+    case 'in_progress':
+    case 'running':
     case 'paused':
     case 'live':
       return 'question_open';
     case 'question_closed':
     case 'closed':
     case 'time_up':
+    case 'times_up':
       return 'question_closed';
     case 'answer_revealed':
     case 'reveal':
     case 'revealed':
+    case 'reveal_answer':
+    case 'show_answer':
+    case 'answer_shown':
       return 'answer_revealed';
     case 'stats':
     case 'statistics':
@@ -80,6 +93,7 @@ export function normalizePhase(raw: unknown): CompetitionPhase {
     case 'ended':
     case 'complete':
     case 'completed':
+    case 'done':
       return 'finished';
     default:
       return 'not_started';
@@ -285,7 +299,7 @@ export function parseJoinStatusResponse(raw: unknown): ParticipantJoinStatus {
   return {
     status,
     request_id: asNullableString(rec.request_id ?? rec.id),
-    competition_id: asNullableString(rec.competition_id),
+    competition_id: asNullableString(rec.competition_id ?? rec.comp_id),
     competition_name: asString(rec.competition_name ?? rec.competition),
     participant_id: participantId,
     name: asString(rec.name ?? rec.participant_name ?? rec.full_name),
@@ -294,59 +308,190 @@ export function parseJoinStatusResponse(raw: unknown): ParticipantJoinStatus {
   };
 }
 
+function extractOptionRecord(
+  primary: Record<string, unknown>,
+  nested: Record<string, unknown> | null,
+): Record<OptionLetter, string> {
+  const readFrom = (obj: Record<string, unknown> | null): Record<OptionLetter, string> | null => {
+    if (!obj) return null;
+
+    // 1. Flat option_a / choice_a / a columns
+    const flatA = asString(obj.option_a ?? obj.choice_a ?? obj.a);
+    const flatB = asString(obj.option_b ?? obj.choice_b ?? obj.b);
+    const flatC = asString(obj.option_c ?? obj.choice_c ?? obj.c);
+    const flatD = asString(obj.option_d ?? obj.choice_d ?? obj.d);
+    if (flatA || flatB || flatC || flatD) {
+      return { A: flatA, B: flatB, C: flatC, D: flatD };
+    }
+
+    // 2. JSON options array: ["Venus", "Mars", "Jupiter", "Saturn"]
+    if (Array.isArray(obj.options) && obj.options.length > 0) {
+      return {
+        A: asString(obj.options[0]),
+        B: asString(obj.options[1]),
+        C: asString(obj.options[2]),
+        D: asString(obj.options[3]),
+      };
+    }
+
+    // 3. JSON options object: { A: "...", B: "..." } or { a: "...", b: "..." }
+    if (obj.options && typeof obj.options === 'object' && !Array.isArray(obj.options)) {
+      const optObj = obj.options as Record<string, unknown>;
+      const objA = asString(optObj.A ?? optObj.a ?? optObj.option_a);
+      const objB = asString(optObj.B ?? optObj.b ?? optObj.option_b);
+      const objC = asString(optObj.C ?? optObj.c ?? optObj.option_c);
+      const objD = asString(optObj.D ?? optObj.d ?? optObj.option_d);
+      if (objA || objB || objC || objD) {
+        return { A: objA, B: objB, C: objC, D: objD };
+      }
+    }
+
+    return null;
+  };
+
+  return (
+    readFrom(primary) ??
+    readFrom(nested) ?? { A: '', B: '', C: '', D: '' }
+  );
+}
+
+export function extractRawPhaseFromLiveQuestion(raw: unknown): CompetitionPhase | null {
+  const rec = unwrapSingleRecord(raw);
+  if (!rec) return null;
+  const rawPhase = asNullableString(rec.phase ?? rec.state);
+  if (!rawPhase) return null;
+  return normalizePhase(rawPhase);
+}
+
 export function parseLiveQuestionResponse(raw: unknown): LiveQuestionData | null {
   const rec = unwrapSingleRecord(raw);
   if (!rec) return null;
 
-  const text = asString(rec.text ?? rec.prompt ?? rec.question_text);
-  const rqId = asString(rec.round_question_id ?? rec.id);
-  if (!text && !rqId) return null;
+  if (
+    rec.active === false ||
+    rec.open === false ||
+    rec.has_question === false ||
+    rec.is_open === false
+  ) {
+    return null;
+  }
+
+  const nestedQuestion =
+    rec.question && typeof rec.question === 'object' && !Array.isArray(rec.question)
+      ? (rec.question as Record<string, unknown>)
+      : rec.current_question &&
+          typeof rec.current_question === 'object' &&
+          !Array.isArray(rec.current_question)
+        ? (rec.current_question as Record<string, unknown>)
+        : rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)
+          ? (rec.data as Record<string, unknown>)
+          : null;
+
+  const text = asString(
+    rec.text ??
+      rec.prompt ??
+      rec.question_text ??
+      (typeof rec.question === 'string' ? rec.question : undefined) ??
+      rec.body ??
+      nestedQuestion?.text ??
+      nestedQuestion?.prompt ??
+      nestedQuestion?.question_text ??
+      nestedQuestion?.question ??
+      nestedQuestion?.body,
+  ).trim();
+
+  const options = extractOptionRecord(rec, nestedQuestion);
+  const hasAnyOption = Boolean(options.A || options.B || options.C || options.D);
+  const rqId = asString(
+    rec.round_question_id ??
+      nestedQuestion?.round_question_id ??
+      rec.question_id ??
+      nestedQuestion?.question_id ??
+      rec.id ??
+      nestedQuestion?.id,
+  );
+
+  // Must contain actual question text or options so empty/waiting wrappers return null
+  if (!text && !hasAnyOption) return null;
 
   const questionNumber = Math.max(
     1,
-    Math.trunc(Number(rec.question_number ?? rec.position ?? 1)) || 1,
+    Math.trunc(
+      Number(
+        rec.question_number ??
+          rec.position ??
+          rec.order_index ??
+          nestedQuestion?.question_number ??
+          nestedQuestion?.position ??
+          1,
+      ),
+    ) || 1,
   );
   const totalQuestions = Math.max(
     questionNumber,
-    Math.trunc(Number(rec.total_questions ?? rec.question_count ?? questionNumber)) ||
-      questionNumber,
+    Math.trunc(
+      Number(
+        rec.total_questions ??
+          rec.question_count ??
+          nestedQuestion?.total_questions ??
+          questionNumber,
+      ),
+    ) || questionNumber,
   );
 
   const deadline = asNullableString(
-    rec.question_deadline ?? rec.deadline_at ?? rec.deadline,
+    rec.question_deadline ??
+      rec.deadline_at ??
+      rec.deadline ??
+      nestedQuestion?.question_deadline,
   );
   const remainingMs = asNullableNumber(
-    rec.remaining_ms ?? rec.paused_remaining_ms,
+    rec.remaining_ms ?? rec.paused_remaining_ms ?? nestedQuestion?.remaining_ms,
   );
   const isPaused =
     rec.is_paused === true ||
     rec.paused === true ||
+    nestedQuestion?.is_paused === true ||
+    nestedQuestion?.paused === true ||
     Boolean(rec.paused_at) ||
     (!deadline && remainingMs !== null && remainingMs >= 0);
 
   return {
     round_question_id: rqId,
-    round_name: asString(rec.round_name ?? rec.round, 'Main Round'),
+    round_name: asString(
+      rec.round_name ?? rec.round ?? nestedQuestion?.round_name,
+      'Main Round',
+    ),
     question_number: questionNumber,
     total_questions: totalQuestions,
     text,
-    options: {
-      A: asString(rec.option_a),
-      B: asString(rec.option_b),
-      C: asString(rec.option_c),
-      D: asString(rec.option_d),
-    },
-    marks: Math.max(0, Math.trunc(Number(rec.marks ?? 1)) || 0),
+    options,
+    marks: Math.max(
+      0,
+      Math.trunc(Number(rec.marks ?? nestedQuestion?.marks ?? 1)) || 0,
+    ),
     time_limit_seconds: Math.max(
       5,
-      Math.trunc(Number(rec.time_limit_seconds ?? rec.seconds ?? 30)) || 30,
+      Math.trunc(
+        Number(
+          rec.time_limit_seconds ??
+            rec.seconds ??
+            nestedQuestion?.time_limit_seconds ??
+            nestedQuestion?.seconds ??
+            30,
+        ),
+      ) || 30,
     ),
     question_deadline: deadline,
     remaining_ms: remainingMs,
     is_paused: isPaused,
     my_answer: parseStrictCorrectOption(
       asNullableString(
-        rec.my_answer ?? rec.selected_option ?? rec.chosen_option ?? rec.submitted_option,
+        rec.my_answer ??
+          rec.selected_option ??
+          rec.chosen_option ??
+          rec.submitted_option ??
+          nestedQuestion?.my_answer,
       ),
     ),
   };

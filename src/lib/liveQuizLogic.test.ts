@@ -261,3 +261,34 @@ test('parseCountdownBroadcast and computeCountdownOverlayStep produce 3, 2, 1, G
   assert.equal(computeCountdownOverlayStep(10_000, 10_200), 'GO!');
   assert.equal(computeCountdownOverlayStep(10_000, 10_800), null);
 });
+
+test('parseLiveQuestionResponse handles nested question objects, string question keys, and JSON options', () => {
+  const nested = parseLiveQuestionResponse({
+    phase: 'question_open',
+    round_question_id: 'rq-nested',
+    question: {
+      text: 'Capital of France?',
+      options: { A: 'Berlin', B: 'Paris', C: 'Rome', D: 'Madrid' },
+      marks: 5,
+    },
+    question_deadline: '2026-12-12T10:00:30Z',
+    my_answer: 'B',
+  });
+  assert.ok(nested);
+  assert.equal(nested.round_question_id, 'rq-nested');
+  assert.equal(nested.text, 'Capital of France?');
+  assert.equal(nested.options.B, 'Paris');
+  assert.equal(nested.my_answer, 'B');
+
+  const stringQ = parseLiveQuestionResponse({
+    id: 'rq-str',
+    question: 'Speed of light?',
+    options: ['3e8 m/s', '3e6 m/s', '1e8 m/s', '9.8 m/s'],
+  });
+  assert.ok(stringQ);
+  assert.equal(stringQ.text, 'Speed of light?');
+  assert.equal(stringQ.options.A, '3e8 m/s');
+
+  assert.equal(parseLiveQuestionResponse({ active: false, phase: 'waiting' }), null);
+  assert.equal(parseLiveQuestionResponse({ phase: 'waiting', round_question_id: 'x' }), null);
+});

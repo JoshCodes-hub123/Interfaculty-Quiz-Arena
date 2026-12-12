@@ -1,4 +1,5 @@
 import {
+  extractRawPhaseFromLiveQuestion,
   normalizeCompetitionState,
   parseJoinInfoResponse,
   parseJoinStatusResponse,
@@ -217,30 +218,67 @@ export async function submitJoinRequest(
   }
 }
 
+export interface OwnCompetitionStateResult {
+  state: CompetitionStateRow;
+  hasRow: boolean;
+  rawPhase: string | null;
+}
+
 export async function fetchOwnCompetitionState(
-  competitionId: string,
-): Promise<{ state: CompetitionStateRow; hasRow: boolean }> {
+  competitionId: string | null,
+): Promise<OwnCompetitionStateResult> {
   const client = getSupabaseClient();
-  const { data, error } = await client
-    .from('competition_state')
-    .select(
-      'phase, paused, question_deadline, remaining_ms, current_round_question_id, version, leaderboard_view',
-    )
-    .eq('competition_id', competitionId)
-    .maybeSingle();
+  const columns =
+    'competition_id, phase, paused, question_deadline, remaining_ms, current_round_question_id, version, leaderboard_view';
+
+  let data: Record<string, unknown> | null = null;
+  let error: { message?: string } | null = null;
+
+  if (competitionId) {
+    const res = await client
+      .from('competition_state')
+      .select(columns)
+      .eq('competition_id', competitionId)
+      .maybeSingle();
+    data = (res.data as Record<string, unknown> | null) ?? null;
+    error = res.error;
+  }
+
+  // Fallback: RLS already scopes competition_state to the participant's own competition row
+  if (!error && !data) {
+    const fallbackRes = await client
+      .from('competition_state')
+      .select(columns)
+      .limit(1)
+      .maybeSingle();
+    data = (fallbackRes.data as Record<string, unknown> | null) ?? null;
+    error = fallbackRes.error;
+  }
 
   if (error) {
     console.error('[QuizArena] competition_state read failed:', error);
     throw new Error(error.message || 'Could not check the quiz screen right now.');
   }
 
+  const rawPhase =
+    data && typeof data.phase === 'string' && data.phase.trim()
+      ? data.phase.trim()
+      : null;
+
   return {
-    state: normalizeCompetitionState(data, competitionId),
+    state: normalizeCompetitionState(data, competitionId ?? ''),
     hasRow: Boolean(data),
+    rawPhase,
   };
 }
 
-export async function fetchLiveQuestion(): Promise<LiveQuestionData | null> {
+export interface LiveQuestionFetchResult {
+  question: LiveQuestionData | null;
+  inferredPhase: CompetitionStateRow['phase'] | null;
+  rawKeys: string | null;
+}
+
+export async function fetchLiveQuestionDetailed(): Promise<LiveQuestionFetchResult> {
   const client = getSupabaseClient();
   const { data, error } = await client.rpc('get_live_question');
 
@@ -249,7 +287,26 @@ export async function fetchLiveQuestion(): Promise<LiveQuestionData | null> {
     throw new Error(error.message || 'Could not load the current question.');
   }
 
-  return parseLiveQuestionResponse(data);
+  const question = parseLiveQuestionResponse(data);
+  const inferredPhase = extractRawPhaseFromLiveQuestion(data);
+
+  let rawKeys: string | null = null;
+  if (!question && data && typeof data === 'object') {
+    const sample = Array.isArray(data) ? data[0] : data;
+    if (sample && typeof sample === 'object') {
+      const keys = Object.keys(sample as Record<string, unknown>);
+      if (keys.length > 0) {
+        rawKeys = keys.slice(0, 8).join(',');
+      }
+    }
+  }
+
+  return { question, inferredPhase, rawKeys };
+}
+
+export async function fetchLiveQuestion(): Promise<LiveQuestionData | null> {
+  const res = await fetchLiveQuestionDetailed();
+  return res.question;
 }
 
 export async function submitParticipantAnswer(

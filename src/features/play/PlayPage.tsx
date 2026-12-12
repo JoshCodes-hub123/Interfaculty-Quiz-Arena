@@ -11,7 +11,7 @@ import {
   shouldFetchLiveQuestionForPhase,
 } from '../../lib/participantAuthLogic';
 import {
-  fetchLiveQuestion,
+  fetchLiveQuestionDetailed,
   fetchMyJoinStatus,
   fetchMyResult,
   fetchOwnCompetitionState,
@@ -56,9 +56,11 @@ export const PlayPage: React.FC = () => {
   const [wasAcceptedPreviously, setWasAcceptedPreviously] = useState(false);
 
   const [compState, setCompState] = useState<CompetitionStateRow | null>(null);
+  const [resolvedCompId, setResolvedCompId] = useState<string | null>(null);
   const [consecutivePollFailures, setConsecutivePollFailures] = useState(0);
   const [lastPollTime, setLastPollTime] = useState<string | null>(null);
   const [lastPollPhase, setLastPollPhase] = useState<string>('—');
+  const [lastPollQuestionInfo, setLastPollQuestionInfo] = useState<string>('none');
   const [lastPollError, setLastPollError] = useState<string | null>(null);
   const [isReady, setIsReady] = useState(false);
   const [countdownOverlay, setCountdownOverlay] =
@@ -192,18 +194,17 @@ export const PlayPage: React.FC = () => {
   }, [joinStatus.status, joinStatus.request_id, loadJoinStatus]);
 
   // Once accepted: reliable 2s polling loop (competition_state + get_live_question + get_my_result)
-  // plus optional Realtime speed-up, Presence, focus, visibility, and online triggers.
+  // Runs even if my_join_status did not include competition_id, and falls back to get_live_question
+  // so an already-started question is ALWAYS shown on the participant screen.
+  const effectiveCompId = joinStatus.competition_id || resolvedCompId || null;
+
   useEffect(() => {
-    if (
-      joinStatus.status !== 'accepted' ||
-      !joinStatus.competition_id ||
-      !supabase
-    ) {
+    if (joinStatus.status !== 'accepted' || !supabase) {
       return;
     }
 
     const client = supabase;
-    const compId = joinStatus.competition_id;
+    const compId = effectiveCompId;
     const participantId = joinStatus.participant_id ?? '';
     const participantName = joinStatus.name;
     let active = true;
@@ -219,25 +220,51 @@ export const PlayPage: React.FC = () => {
       });
     };
 
+    const isBenignNoQuestionError = (message: string): boolean => {
+      const lower = message.toLowerCase();
+      return (
+        lower.includes('no active') ||
+        lower.includes('no live') ||
+        lower.includes('no open') ||
+        lower.includes('not open') ||
+        lower.includes('no question') ||
+        lower.includes('waiting')
+      );
+    };
+
     const runPoll = async () => {
       if (!active || pollInFlight) return;
       pollInFlight = true;
 
       let stateSucceeded = false;
+      let liveQuestionSucceeded = false;
       let pollErrorMessage: string | null = null;
 
       try {
         // 1. Read participant's own competition_state row
         let nextState: CompetitionStateRow | null = null;
+        let stateHasRow = false;
+        let rawStatePhase: string | null = null;
+
         try {
           const fetched = await fetchOwnCompetitionState(compId);
           nextState = fetched.state;
+          stateHasRow = fetched.hasRow;
+          rawStatePhase = fetched.rawPhase;
           stateSucceeded = true;
+
           if (active) {
+            if (!compId && nextState.competition_id) {
+              setResolvedCompId(nextState.competition_id);
+            }
             currentPhaseRef.current = nextState.phase;
             setCompState(nextState);
             setLastPollPhase(
-              fetched.hasRow ? nextState.phase : `${nextState.phase} (no row)`,
+              fetched.hasRow
+                ? rawStatePhase && rawStatePhase !== nextState.phase
+                  ? `${nextState.phase} (${rawStatePhase})`
+                  : nextState.phase
+                : `${nextState.phase} (no row)`,
             );
             if (nextState.phase === 'question_open') {
               setCountdownOverlay(null);
@@ -248,9 +275,18 @@ export const PlayPage: React.FC = () => {
             err instanceof Error ? err.message : 'Could not read competition_state';
         }
 
-        // 2. When phase is question_open, question_closed, or answer_revealed, fetch live question via RPC
-        if (active && nextState && shouldFetchLiveQuestionForPhase(nextState.phase)) {
-          const nextRqId = nextState.current_round_question_id;
+        // 2. Fetch live question via RPC whenever a question is open/closed/revealed,
+        // OR when waiting/not_started/no-row/state-error so an already-started question is never missed
+        const shouldCheckLiveQuestion =
+          !nextState ||
+          !stateHasRow ||
+          shouldFetchLiveQuestionForPhase(nextState.phase) ||
+          Boolean(nextState.current_round_question_id) ||
+          nextState.phase === 'waiting' ||
+          nextState.phase === 'not_started';
+
+        if (active && shouldCheckLiveQuestion) {
+          const nextRqId = nextState?.current_round_question_id ?? null;
           const isNewQuestion =
             nextRqId !== null && activeQuestionIdRef.current !== nextRqId;
 
@@ -266,7 +302,10 @@ export const PlayPage: React.FC = () => {
           }
 
           try {
-            const q = await fetchLiveQuestion();
+            const qRes = await fetchLiveQuestionDetailed();
+            liveQuestionSucceeded = true;
+            const q = qRes.question;
+
             if (active && q) {
               if (
                 activeQuestionIdRef.current &&
@@ -285,15 +324,74 @@ export const PlayPage: React.FC = () => {
               }
 
               setLiveQuestion(q);
+              setLastPollQuestionInfo(`Q${q.question_number}`);
               if (q.my_answer) {
                 setLockedAnswer(q.my_answer);
                 setSelectedOption(q.my_answer);
+              }
+
+              // If competition_state was missing, errored, or lagged behind on waiting/not_started
+              // while get_live_question already returned an active question, show the question immediately!
+              const promotedPhase =
+                qRes.inferredPhase === 'question_closed' ||
+                qRes.inferredPhase === 'answer_revealed'
+                  ? qRes.inferredPhase
+                  : 'question_open';
+
+              if (
+                !nextState ||
+                !stateHasRow ||
+                nextState.phase === 'waiting' ||
+                nextState.phase === 'not_started'
+              ) {
+                const syntheticState: CompetitionStateRow = {
+                  competition_id: nextState?.competition_id || compId || '',
+                  phase: promotedPhase,
+                  current_round_question_id:
+                    q.round_question_id || nextState?.current_round_question_id || null,
+                  leaderboard_view: nextState?.leaderboard_view ?? 'individual',
+                  question_deadline:
+                    q.question_deadline ?? nextState?.question_deadline ?? null,
+                  remaining_ms: q.remaining_ms ?? nextState?.remaining_ms ?? null,
+                  is_paused: q.is_paused,
+                  version: nextState?.version ?? null,
+                  updated_at: nextState?.updated_at ?? '',
+                };
+                nextState = syntheticState;
+                currentPhaseRef.current = promotedPhase;
+                setCompState(syntheticState);
+                setLastPollPhase(`${promotedPhase} (from rpc)`);
+                if (promotedPhase === 'question_open') {
+                  setCountdownOverlay(null);
+                }
+              }
+            } else if (active) {
+              setLastPollQuestionInfo(
+                qRes.rawKeys ? `unparsed(${qRes.rawKeys})` : 'none',
+              );
+              if (
+                nextState &&
+                (nextState.phase === 'waiting' || nextState.phase === 'not_started')
+              ) {
+                setLiveQuestion(null);
               }
             }
           } catch (err) {
             const msg =
               err instanceof Error ? err.message : 'get_live_question failed';
-            pollErrorMessage = pollErrorMessage ? `${pollErrorMessage}; ${msg}` : msg;
+            const expectedWaitingState =
+              stateHasRow &&
+              nextState &&
+              (nextState.phase === 'waiting' || nextState.phase === 'not_started');
+
+            if (!expectedWaitingState || !isBenignNoQuestionError(msg)) {
+              pollErrorMessage = pollErrorMessage
+                ? `${pollErrorMessage}; ${msg}`
+                : msg;
+            }
+            if (active) {
+              setLastPollQuestionInfo('none');
+            }
           } finally {
             if (active) {
               setLoadingQuestion(false);
@@ -346,7 +444,7 @@ export const PlayPage: React.FC = () => {
         pollInFlight = false;
         if (active) {
           setLastPollTime(formatNow());
-          if (stateSucceeded) {
+          if (stateSucceeded || liveQuestionSucceeded) {
             setConsecutivePollFailures(0);
             setLastPollError(pollErrorMessage);
           } else {
@@ -372,60 +470,65 @@ export const PlayPage: React.FC = () => {
     void runPoll();
 
     // Realtime channels are an optional speed-up; the 2s poll loop drives the UI
-    const stateChannel = client
-      .channel(`participant-state-${compId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'competition_state',
-          filter: `competition_id=eq.${compId}`,
-        },
-        () => {
-          void runPoll();
-        },
-      )
-      .subscribe((status) => {
-        if (!active) return;
-        if (status === 'SUBSCRIBED') {
-          void runPoll();
-        }
-      });
+    let stateChannel: ReturnType<typeof client.channel> | null = null;
+    let presenceChannel: ReturnType<typeof client.channel> | null = null;
 
-    // Join shared competition Presence + Broadcast channel with participant_id & ready state
-    const presenceChannel = client.channel(`competition:${compId}`, {
-      config: {
-        presence: {
-          key: participantId || 'participant',
-        },
-        broadcast: {
-          self: false,
-        },
-      },
-    });
-    presenceChannelRef.current = presenceChannel;
+    if (compId) {
+      stateChannel = client
+        .channel(`participant-state-${compId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'competition_state',
+            filter: `competition_id=eq.${compId}`,
+          },
+          () => {
+            void runPoll();
+          },
+        )
+        .subscribe((status) => {
+          if (!active) return;
+          if (status === 'SUBSCRIBED') {
+            void runPoll();
+          }
+        });
 
-    presenceChannel
-      .on('broadcast', { event: 'countdown' }, (message) => {
-        if (!active) return;
-        // Never allow a delayed countdown broadcast to cover an already-open question
-        if (currentPhaseRef.current === 'question_open') return;
-        const parsed = parseCountdownBroadcast(message);
-        if (parsed) {
-          setCountdownOverlay(parsed);
-        }
-      })
-      .subscribe((status) => {
-        if (!active) return;
-        if (status === 'SUBSCRIBED' && participantId) {
-          void presenceChannel.track({
-            participant_id: participantId,
-            name: participantName,
-            ready: isReadyRef.current,
-          });
-        }
+      // Join shared competition Presence + Broadcast channel with participant_id & ready state
+      presenceChannel = client.channel(`competition:${compId}`, {
+        config: {
+          presence: {
+            key: participantId || 'participant',
+          },
+          broadcast: {
+            self: false,
+          },
+        },
       });
+      presenceChannelRef.current = presenceChannel;
+
+      presenceChannel
+        .on('broadcast', { event: 'countdown' }, (message) => {
+          if (!active) return;
+          // Never allow a delayed countdown broadcast to cover an already-open question
+          if (currentPhaseRef.current === 'question_open') return;
+          const parsed = parseCountdownBroadcast(message);
+          if (parsed) {
+            setCountdownOverlay(parsed);
+          }
+        })
+        .subscribe((status) => {
+          if (!active) return;
+          if (status === 'SUBSCRIBED' && participantId) {
+            void presenceChannel?.track({
+              participant_id: participantId,
+              name: participantName,
+              ready: isReadyRef.current,
+            });
+          }
+        });
+    }
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -453,12 +556,12 @@ export const PlayPage: React.FC = () => {
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('online', handleOnline);
       window.clearInterval(poll);
-      void client.removeChannel(stateChannel);
-      void client.removeChannel(presenceChannel);
+      if (stateChannel) void client.removeChannel(stateChannel);
+      if (presenceChannel) void client.removeChannel(presenceChannel);
     };
   }, [
     joinStatus.status,
-    joinStatus.competition_id,
+    effectiveCompId,
     joinStatus.participant_id,
     joinStatus.name,
   ]);
@@ -778,6 +881,7 @@ export const PlayPage: React.FC = () => {
         <LiveQuestionView
           question={liveQuestion}
           remainingMs={currentPhase === 'question_closed' ? 0 : countdownMs}
+          hasTimer={Boolean(activeDeadline || activeRemainingMs !== null)}
           isPaused={activePaused}
           isQuestionClosed={currentPhase === 'question_closed'}
           selectedOption={selectedOption}
@@ -900,6 +1004,7 @@ export const PlayPage: React.FC = () => {
         >
           <span>Last poll: {lastPollTime ?? '—'}</span>
           <span> · Phase: {lastPollPhase}</span>
+          <span> · Q: {lastPollQuestionInfo}</span>
           {lastPollError ? (
             <span> · Error: {lastPollError}</span>
           ) : (

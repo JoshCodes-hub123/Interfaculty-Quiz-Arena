@@ -1,16 +1,9 @@
-import mammoth from 'mammoth';
-import Papa from 'papaparse';
-import * as XLSX from 'xlsx';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   parseQuestionsFromTableRows,
   parseQuestionsFromText,
   type ParseDefaults,
 } from './questionParser';
 import type { DraftQuestion } from './types';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 export const ACCEPTED_QUESTION_FILE_EXTENSIONS = [
   '.txt',
@@ -31,6 +24,12 @@ function getFileExtension(fileName: string): string {
 }
 
 async function extractTextFromPdf(arrayBuffer: ArrayBuffer): Promise<string> {
+  const [pdfjsLib, workerModule] = await Promise.all([
+    import('pdfjs-dist'),
+    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+  ]);
+  pdfjsLib.GlobalWorkerOptions.workerSrc = workerModule.default;
+
   const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
   const pdf = await loadingTask.promise;
   const pageTexts: string[] = [];
@@ -97,6 +96,7 @@ export async function extractQuestionsFromFile(
   }
 
   if (ext === '.csv') {
+    const { default: Papa } = await import('papaparse');
     const text = await file.text();
     const parsed = Papa.parse<string[]>(text, {
       skipEmptyLines: true,
@@ -108,6 +108,7 @@ export async function extractQuestionsFromFile(
   }
 
   if (ext === '.xlsx' || ext === '.xls') {
+    const XLSX = await import('xlsx');
     const buffer = await file.arrayBuffer();
     const workbook = XLSX.read(buffer, { type: 'array' });
     const firstSheetName = workbook.SheetNames[0];
@@ -124,6 +125,7 @@ export async function extractQuestionsFromFile(
   }
 
   if (ext === '.docx') {
+    const { default: mammoth } = await import('mammoth');
     const buffer = await file.arrayBuffer();
     const result = await mammoth.extractRawText({ arrayBuffer: buffer });
     return parseQuestionsFromText(result.value ?? '', defaults);
